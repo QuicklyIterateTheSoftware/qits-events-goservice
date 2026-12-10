@@ -25,6 +25,10 @@ import (
 // ErrOff is returned when no legacy upstream is configured.
 var ErrOff = errors.New("upstream: disabled")
 
+// ErrBadRequest is returned when the legacy Java service answers HTTP 400
+// (e.g., a bare stored-order cursor ID that does not exist in Java either).
+var ErrBadRequest = errors.New("upstream: bad request")
+
 // Event mirrors the JSON shape of qits-events-service's EventDto.
 type Event struct {
 	ID            string  `json:"id"`
@@ -143,6 +147,9 @@ func (c *Client) ListEvents(ctx context.Context, rawQuery string) (ListResult, e
 	body, status, err := c.get(ctx, path)
 	if err != nil {
 		return ListResult{}, err
+	}
+	if status == http.StatusBadRequest {
+		return ListResult{}, ErrBadRequest
 	}
 	if status != http.StatusOK {
 		return ListResult{}, fmt.Errorf("upstream listEvents: HTTP %d", status)

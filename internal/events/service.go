@@ -438,32 +438,33 @@ func (s *Service) List(ctx context.Context, query Query) (Page, error) {
 // ListWithSettle is List with an explicit stored-order settle line (for tests).
 func (s *Service) ListWithSettle(ctx context.Context, query Query, settledBefore *time.Time) (Page, error) {
 	stored := query.Order == OrderStored
+	localQuery := query
+	remoteQuery := query
+	bareRemoteCursor := false
 	if stored && query.Cursor != nil && !query.Cursor.Resolved {
 		ev, found, err := s.repo.FindByID(ctx, query.Cursor.ID)
 		if err != nil {
 			return Page{}, err
 		}
 		if found {
-			query.Cursor = &Cursor{At: ev.CreatedAt, ID: ev.ID, Resolved: true}
+			resolved := &Cursor{At: ev.CreatedAt, ID: ev.ID, Resolved: true}
+			localQuery.Cursor = resolved
+			remoteQuery.Cursor = resolved
 		} else if s.upstreamOn() {
-			uEv, ok, uerr := s.upstream.GetEvent(ctx, query.Cursor.ID)
-			if uerr != nil {
-				return Page{}, uerr
-			}
-			if !ok {
-				return Page{}, BadRequest("cursor names no event in the log: " + query.Cursor.ID)
-			}
-			parsed, perr := fromUpstream(*uEv)
-			if perr != nil {
-				return Page{}, perr
-			}
-			query.Cursor = &Cursor{At: parsed.CreatedAt, ID: parsed.ID, Resolved: true}
+			// Bare cursor ID is absent from Go's fresh DB, so it belongs to the
+			// pre-cutover Java log. Java's GET /events/api/events/{id} rejects
+			// qits:system with 403, whereas GET /events/api/events accepts
+			// qits:system and resolves the bare cursor itself. Every local Go
+			// row was stored after cutover, so read local from the start and
+			// forward the bare cursor to Java's list endpoint.
+			localQuery.Cursor = nil
+			bareRemoteCursor = true
 		} else {
 			return Page{}, BadRequest("cursor names no event in the log: " + query.Cursor.ID)
 		}
 	}
 
-	widened, err := s.widenProjectNames(ctx, query)
+	widened, err := s.widenProjectNames(ctx, localQuery)
 	if err != nil {
 		return Page{}, err
 	}
@@ -482,9 +483,12 @@ func (s *Service) ListWithSettle(ctx context.Context, query Query, settledBefore
 
 	// Merge in legacy Java results for the short migration window so no
 	// durable subscription hangs waiting for events dispatched before cutover.
-	rawQ := encodeUpstreamQuery(query)
+	rawQ := encodeUpstreamQuery(remoteQuery)
 	remoteRes, uerr := s.upstream.ListEvents(ctx, rawQ)
 	if uerr != nil {
+		if bareRemoteCursor && errors.Is(uerr, upstream.ErrBadRequest) {
+			return Page{}, BadRequest("cursor names no event in the log: " + query.Cursor.ID)
+		}
 		s.log.Warn("upstream listEvents failed; serving local page", "query", rawQ, "error", uerr)
 		return makePage(localPage.events, localPage.more, stored), nil
 	}

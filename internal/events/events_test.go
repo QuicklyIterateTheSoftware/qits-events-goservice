@@ -276,15 +276,20 @@ func TestLegacyReadMergeAndStoredCursorAcrossCutover(t *testing.T) {
 		case "/events/api/events/names":
 			_ = json.NewEncoder(w).Encode(map[string]any{"names": []string{"BuildSuccessful", "LegacyOnly"}})
 		case "/events/api/events/" + java1ID:
-			_ = json.NewEncoder(w).Encode(map[string]any{"event": javaEvents[java1ID]})
+			// Real Java qits-events rejects GET /events/api/events/{id} for qits:system with 403.
+			http.Error(w, "forbidden", http.StatusForbidden)
 		case "/events/api/events/" + java2ID:
 			_ = json.NewEncoder(w).Encode(map[string]any{"event": javaEvents[java2ID]})
 		case "/events/api/events":
-			// Return java2 for any stored-order catch-up after java1.
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"events":     []upstream.Event{javaEvents[java2ID]},
-				"nextCursor": nil,
-			})
+			// Return java2 for stored-order catch-up after bare cursor java1ID; 400 for unknown.
+			if r.URL.Query().Get("cursor") == java1ID {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"events":     []upstream.Event{javaEvents[java2ID]},
+					"nextCursor": nil,
+				})
+				return
+			}
+			http.Error(w, "unknown cursor", http.StatusBadRequest)
 		default:
 			http.NotFound(w, r)
 		}
