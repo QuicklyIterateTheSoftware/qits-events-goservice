@@ -4,7 +4,6 @@ package config
 
 import (
 	"fmt"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -26,7 +25,6 @@ const (
 	DefaultMaxPendingBytes       = int64(1 << 20)  // 1 MiB per reader
 	DefaultMaxTotalPendingBytes  = int64(32 << 20) // 32 MiB global budget
 	DefaultDBRetryDeadline       = 15 * time.Second
-	DefaultUpstreamTimeout       = 5 * time.Second
 	DefaultMaxBodyBytes          = int64(16 << 20) // 16 MiB write body ceiling
 	// DefaultCutoverBefore is the UTC timestamp of the Java -> Go cutover on
 	// 2026-12-10 (qits-3707). Once Java qits-events is retired, durable
@@ -53,11 +51,9 @@ type Stream struct {
 type Config struct {
 	Addr, TLSAddr   string
 	Domain          string
-	JavaOrigin      string // QITS_EVENTS_JAVA_ORIGIN: origin URL or "off" (empty when off)
 	CutoverBefore   time.Time
 	StoredSettle    time.Duration
 	DBRetryDeadline time.Duration
-	UpstreamTimeout time.Duration
 	Stream          Stream
 	Ingress         Ingress
 }
@@ -82,10 +78,6 @@ func Load() (Config, error) {
 	}
 
 	var err error
-	if c.JavaOrigin, err = ResolveJavaOrigin(text("QITS_EVENTS_JAVA_ORIGIN", ""), text("QITS_ENVIRONMENT", "")); err != nil {
-		return Config{}, err
-	}
-
 	fail := func(name string, e error) {
 		if e != nil && err == nil {
 			err = fmt.Errorf("config: %s: %w", name, e)
@@ -127,7 +119,6 @@ func Load() (Config, error) {
 
 	c.StoredSettle = dur("QITS_EVENTS_STORED_SETTLE", DefaultStoredSettle)
 	c.DBRetryDeadline = dur("QITS_EVENTS_DB_RETRY_DEADLINE", DefaultDBRetryDeadline)
-	c.UpstreamTimeout = dur("QITS_EVENTS_UPSTREAM_TIMEOUT", DefaultUpstreamTimeout)
 	if raw := text("QITS_EVENTS_CUTOVER_BEFORE", DefaultCutoverBefore); !strings.EqualFold(raw, "off") && !strings.EqualFold(raw, "none") {
 		ts, e := time.Parse(time.RFC3339, raw)
 		fail("QITS_EVENTS_CUTOVER_BEFORE", e)
@@ -142,29 +133,6 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	return c, nil
-}
-
-// ResolveJavaOrigin decides the legacy Java qits-events origin for the short
-// cutover read-merge window. "off" disables it; an explicit http(s) origin is
-// validated and trimmed; blank defaults to http://<env>-qits-events:8080 when
-// env is set (and off when neither is set).
-func ResolveJavaOrigin(raw, env string) (string, error) {
-	v := strings.TrimSpace(raw)
-	if strings.EqualFold(v, "off") || strings.EqualFold(v, "false") || strings.EqualFold(v, "none") {
-		return "", nil
-	}
-	if v == "" {
-		e := strings.TrimSpace(env)
-		if e == "" {
-			return "", nil
-		}
-		return "http://" + e + "-qits-events:8080", nil
-	}
-	u, err := url.Parse(v)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", fmt.Errorf("config: QITS_EVENTS_JAVA_ORIGIN must be an http(s) origin or 'off': %q", raw)
-	}
-	return strings.TrimRight(v, "/"), nil
 }
 
 func text(name, def string) string {

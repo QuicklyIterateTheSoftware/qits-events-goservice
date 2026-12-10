@@ -19,7 +19,6 @@ import (
 	"qits.wohlben.eu/qits-events-goservice/internal/events"
 	"qits.wohlben.eu/qits-events-goservice/internal/ingress"
 	"qits.wohlben.eu/qits-events-goservice/internal/stream"
-	"qits.wohlben.eu/qits-events-goservice/internal/upstream"
 	"qits.wohlben.eu/qits-events-goservice/migrations"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/db"
@@ -83,16 +82,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		return err
 	}
 
-	java, err := upstream.New(upstream.Options{
-		Origin:  cfg.JavaOrigin,
-		Tokens:  tokens,
-		Timeout: cfg.UpstreamTimeout,
-		Log:     log,
-	})
-	if err != nil {
-		return err
-	}
-
 	hub := stream.NewHub(stream.Options{
 		MaxPendingBytes:      cfg.Stream.MaxPendingBytes,
 		MaxTotalPendingBytes: cfg.Stream.MaxTotalPendingBytes,
@@ -105,7 +94,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 
 	svc := events.NewService(events.Options{
 		Pool:          pool,
-		Upstream:      java,
 		StoredSettle:  cfg.StoredSettle,
 		CutoverBefore: cfg.CutoverBefore,
 		Log:           log,
@@ -176,7 +164,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	log.Info("qits-events-goservice listening",
 		"addr", plain.Addr().String(),
 		"tls", secure != nil,
-		"upstream", java.Enabled(),
 	)
 	if listening != nil {
 		listening(plain.Addr(), secure)

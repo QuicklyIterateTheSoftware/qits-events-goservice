@@ -4,20 +4,13 @@
 //   - TestOpenAPI: docs/openapi.yml against registered routes
 //   - TestGoldenMasters: golden-masters/ replayed against this service
 //   - TestConsumerPacts: every deployed consumer pact against qits-events-service
-//   - TestOwnPacts: pacts/ for qits-idp-service, qits-certificates-service, and
-//     temporary upstream reads of qits-events-service
+//   - TestOwnPacts: pacts/ for qits-idp-service and qits-certificates-service
 //   - TestEveryCallHasAPact: call guard ensuring no unpacted outbound HTTP call
 //   - TestEntityDiagram & TestEntityExposure: docs/database/ and docs/entities.json
 package contracts_test
 
 import (
-	"context"
-	"errors"
-	"fmt"
-	"io"
-	"log/slog"
 	"net/http"
-	"os"
 	"regexp"
 	"strconv"
 	"testing"
@@ -27,7 +20,6 @@ import (
 
 	certificatesgoldenmasters "qits.wohlben.eu/qits-certificates-golden-masters"
 	"qits.wohlben.eu/qits-events-goservice/internal/testkit"
-	"qits.wohlben.eu/qits-events-goservice/internal/upstream"
 	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
@@ -111,12 +103,6 @@ func TestConsumerPacts(t *testing.T) {
 	})
 }
 
-type ownToken string
-
-func (o ownToken) Token(context.Context) (string, error) { return string(o), nil }
-
-const upstreamClient = "internal/upstream.Client.get"
-
 func ownPacts(t *testing.T) []contracts.ConsumerPact {
 	return []contracts.ConsumerPact{
 		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{
@@ -130,113 +116,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{
 			Fetch: tlscert.PactFetch,
 		}),
-		upstreamPact(t),
 	}
-}
-
-func upstreamPact(t *testing.T) contracts.ConsumerPact {
-	root := contracts.RepositoryRoot(".")
-	decl, err := contracts.ReadDeclaration(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	java := contracts.MustReadGoldenMasters(t, os.DirFS(root), "qits-events-service")
-	newClient := func(base string) (*upstream.Client, error) {
-		return upstream.New(upstream.Options{
-			Origin: base,
-			Tokens: ownToken("the-service-token"),
-			Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
-		})
-	}
-	return java.Pact(t, decl.Repository, nil,
-		contracts.GoldenRow{
-			Trigger:     contracts.OnOperation("getEvent"),
-			State:       "an event with the given id",
-			OperationID: "getEvent",
-			Variant:     "(fallback to Java on local miss)",
-			Client:      upstreamClient,
-			Consumes:    []string{"event.id", "event.name", "event.occurredAt", "event.createdAt", "event.updatedAt"},
-			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				c, err := newClient(base)
-				if err != nil {
-					return err
-				}
-				ev, ok, err := c.GetEvent(ctx, op.Params["eventId"])
-				if err != nil {
-					return err
-				}
-				if !ok || ev == nil || ev.ID == "" {
-					return errors.New("expected event from upstream")
-				}
-				return nil
-			},
-		},
-		contracts.GoldenRow{
-			Trigger:     contracts.OnOperation("getEvent"),
-			State:       "no event with the given id",
-			OperationID: "getEvent",
-			Variant:     "(absent in Java too)",
-			Client:      upstreamClient,
-			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				c, err := newClient(base)
-				if err != nil {
-					return err
-				}
-				_, ok, err := c.GetEvent(ctx, op.Params["eventId"])
-				if err != nil {
-					return err
-				}
-				if ok {
-					return errors.New("expected absent from upstream")
-				}
-				return nil
-			},
-		},
-		contracts.GoldenRow{
-			Trigger:     contracts.OnOperation("listEvents"),
-			State:       "a few recent events",
-			OperationID: "listEvents",
-			Variant:     "(merge legacy events during cutover)",
-			Client:      upstreamClient,
-			Consumes:    []string{"events[].id", "events[].name", "events[].occurredAt", "events[].createdAt", "events[].updatedAt"},
-			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				c, err := newClient(base)
-				if err != nil {
-					return err
-				}
-				res, err := c.ListEvents(ctx, "limit=20")
-				if err != nil {
-					return err
-				}
-				if len(res.Events) == 0 {
-					return errors.New("expected events from upstream")
-				}
-				return nil
-			},
-		},
-		contracts.GoldenRow{
-			Trigger:     contracts.OnOperation("listEventNames"),
-			State:       "events of two names",
-			OperationID: "listEventNames",
-			Variant:     "(merge legacy names during cutover)",
-			Client:      upstreamClient,
-			Consumes:    []string{"names[]"},
-			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				c, err := newClient(base)
-				if err != nil {
-					return err
-				}
-				names, err := c.ListNames(ctx)
-				if err != nil {
-					return err
-				}
-				if len(names) == 0 {
-					return fmt.Errorf("expected names from upstream")
-				}
-				return nil
-			},
-		},
-	)
 }
 
 func TestOwnPacts(t *testing.T) {

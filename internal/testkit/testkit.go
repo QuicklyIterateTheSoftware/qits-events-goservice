@@ -134,7 +134,6 @@ func Database(t testing.TB) *db.Pool {
 
 // Options customises Start.
 type Options struct {
-	Upstream     events.Upstream
 	StoredSettle time.Duration
 	StreamOpts   stream.Options
 	Now          func() time.Time
@@ -167,7 +166,6 @@ func Start(t testing.TB, opts Options) *Env {
 
 	svc := events.NewService(events.Options{
 		Pool:         pool,
-		Upstream:     opts.Upstream,
 		StoredSettle: opts.StoredSettle,
 		Now:          opts.Now,
 		Log:          log,

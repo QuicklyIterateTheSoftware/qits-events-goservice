@@ -26,7 +26,6 @@ func TestRunLifecycle(t *testing.T) {
 
 	t.Setenv("QITS_DOMAIN", "example.test")
 	t.Setenv("QITS_HTTP_ADDR", "127.0.0.1:0")
-	t.Setenv("QITS_EVENTS_JAVA_ORIGIN", "off")
 	t.Setenv("QITS_RESOURCE_DB_URL", "jdbc:postgresql://"+u.Host+u.Path)
 	t.Setenv("QITS_RESOURCE_DB_USERNAME", user)
 	t.Setenv("QITS_RESOURCE_DB_PASSWORD", pass)

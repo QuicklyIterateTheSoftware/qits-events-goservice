@@ -4,10 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/url"
 	"regexp"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"qits.wohlben.eu/qits-events-goservice/internal/store"
-	"qits.wohlben.eu/qits-events-goservice/internal/upstream"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/ids"
 )
@@ -27,19 +23,9 @@ var (
 	slugRe      = regexp.MustCompile(`"slug":"([^"\\]+)"`)
 )
 
-// Upstream is the read-only legacy Java client used during the short cutover
-// window (nil or Enabled()==false when disabled).
-type Upstream interface {
-	Enabled() bool
-	GetEvent(ctx context.Context, id string) (*upstream.Event, bool, error)
-	ListEvents(ctx context.Context, rawQuery string) (upstream.ListResult, error)
-	ListNames(ctx context.Context) ([]string, error)
-}
-
 // Options configures Service.
 type Options struct {
 	Pool          *db.Pool
-	Upstream      Upstream
 	StoredSettle  time.Duration
 	CutoverBefore time.Time
 	Now           func() time.Time
@@ -50,7 +36,6 @@ type Options struct {
 type Service struct {
 	pool          *db.Pool
 	repo          *Repository
-	upstream      Upstream
 	storedSettle  time.Duration
 	cutoverBefore time.Time
 	now           func() time.Time
@@ -73,7 +58,6 @@ func NewService(o Options) *Service {
 	return &Service{
 		pool:          o.Pool,
 		repo:          NewRepository(o.Pool),
-		upstream:      o.Upstream,
 		storedSettle:  o.StoredSettle,
 		cutoverBefore: o.CutoverBefore.UTC(),
 		now:           now,
@@ -97,10 +81,6 @@ func (s *Service) announce(e Event) {
 	for _, fn := range hooks {
 		fn(frame)
 	}
-}
-
-func (s *Service) upstreamOn() bool {
-	return s.upstream != nil && s.upstream.Enabled()
 }
 
 // CreateInput holds the fields for POST /events/api/events.
@@ -340,27 +320,16 @@ func checkReplay(
 	return Published{Event: existing, Outcome: OutcomeReplayed}, nil
 }
 
-// Get fetches one event by id, falling back to legacy Java during cutover.
+// Get fetches one event by id.
 func (s *Service) Get(ctx context.Context, id string) (Event, error) {
 	ev, found, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return Event{}, err
 	}
-	if found {
-		return ev, nil
+	if !found {
+		return Event{}, NotFound("Event not found: " + id)
 	}
-	if s.upstreamOn() {
-		uEv, ok, uerr := s.upstream.GetEvent(ctx, id)
-		if uerr != nil {
-			s.log.Warn("upstream getEvent failed; serving local miss", "id", id, "error", uerr)
-		} else if ok {
-			parsed, perr := fromUpstream(*uEv)
-			if perr == nil {
-				return parsed, nil
-			}
-		}
-	}
-	return Event{}, NotFound("Event not found: " + id)
+	return ev, nil
 }
 
 // Delete removes one event from the local database.
@@ -375,65 +344,17 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// Names returns all distinct event names alphabetically, merged with legacy
-// Java during the cutover window.
+// Names returns all distinct event names alphabetically.
 func (s *Service) Names(ctx context.Context) ([]string, error) {
-	local, err := s.repo.DistinctNames(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !s.upstreamOn() {
-		return local, nil
-	}
-	remote, uerr := s.upstream.ListNames(ctx)
-	if uerr != nil {
-		s.log.Warn("upstream listEventNames failed; serving local names", "error", uerr)
-		return local, nil
-	}
-	seen := make(map[string]struct{}, len(local)+len(remote))
-	out := make([]string, 0, len(local)+len(remote))
-	for _, n := range local {
-		if _, ok := seen[n]; !ok {
-			seen[n] = struct{}{}
-			out = append(out, n)
-		}
-	}
-	for _, n := range remote {
-		if _, ok := seen[n]; !ok {
-			seen[n] = struct{}{}
-			out = append(out, n)
-		}
-	}
-	sort.Strings(out)
-	return out, nil
+	return s.repo.DistinctNames(ctx)
 }
 
-// ListChildrenOf returns events whose parentId equals parentID, merged with
-// legacy Java during the cutover window.
+// ListChildrenOf returns events whose parentId equals parentID.
 func (s *Service) ListChildrenOf(ctx context.Context, parentID string) ([]Event, error) {
-	local, err := s.repo.ListChildrenOf(ctx, parentID)
-	if err != nil {
-		return nil, err
-	}
-	if !s.upstreamOn() {
-		return local, nil
-	}
-	q := url.Values{}
-	q.Set("parentId", parentID)
-	res, uerr := s.upstream.ListEvents(ctx, q.Encode())
-	if uerr != nil {
-		s.log.Warn("upstream listChildrenOf failed; serving local children", "parentId", parentID, "error", uerr)
-		return local, nil
-	}
-	merged := mergeEvents(local, parseUpstreamList(res.Events), OrderDesc)
-	if len(merged) > MaxLimit {
-		merged = merged[:MaxLimit]
-	}
-	return merged, nil
+	return s.repo.ListChildrenOf(ctx, parentID)
 }
 
-// List returns one budgeted page of the log, merging with legacy Java when
-// QITS_EVENTS_JAVA_ORIGIN is active.
+// List returns one budgeted page of the log.
 func (s *Service) List(ctx context.Context, query Query) (Page, error) {
 	settled := AtStoredPrecision(s.now().Add(-s.storedSettle))
 	return s.ListWithSettle(ctx, query, &settled)
@@ -442,39 +363,25 @@ func (s *Service) List(ctx context.Context, query Query) (Page, error) {
 // ListWithSettle is List with an explicit stored-order settle line (for tests).
 func (s *Service) ListWithSettle(ctx context.Context, query Query, settledBefore *time.Time) (Page, error) {
 	stored := query.Order == OrderStored
-	localQuery := query
-	remoteQuery := query
-	bareRemoteCursor := false
 	if stored && query.Cursor != nil && !query.Cursor.Resolved {
 		ev, found, err := s.repo.FindByID(ctx, query.Cursor.ID)
 		if err != nil {
 			return Page{}, err
 		}
 		if found {
-			resolved := &Cursor{At: ev.CreatedAt, ID: ev.ID, Resolved: true}
-			localQuery.Cursor = resolved
-			remoteQuery.Cursor = resolved
-		} else if s.upstreamOn() {
-			// Bare cursor ID is absent from Go's fresh DB, so it belongs to the
-			// pre-cutover Java log. Java's GET /events/api/events/{id} rejects
-			// qits:system with 403, whereas GET /events/api/events accepts
-			// qits:system and resolves the bare cursor itself. Every local Go
-			// row was stored after cutover, so read local from the start and
-			// forward the bare cursor to Java's list endpoint.
-			localQuery.Cursor = nil
-			bareRemoteCursor = true
+			query.Cursor = &Cursor{At: ev.CreatedAt, ID: ev.ID, Resolved: true}
 		} else if isPreCutoverID(query.Cursor.ID, s.cutoverBefore) {
-			// After Java qits-events is retired, durable consumers for rare
-			// events (e.g. RepositoryRenamed, CertificateIssued) still hold
-			// pre-cutover watermarks. Every row in Go's DB was stored after
-			// cutover, so resume from the start of Go's DB instead of 400.
-			localQuery.Cursor = nil
+			// Durable consumers for rare events (e.g. RepositoryRenamed,
+			// CertificateIssued) may still hold pre-cutover Java watermarks.
+			// Every row in Go's DB was stored after cutover, so resume from
+			// the start of Go's DB instead of 400.
+			query.Cursor = nil
 		} else {
 			return Page{}, BadRequest("cursor names no event in the log: " + query.Cursor.ID)
 		}
 	}
 
-	widened, err := s.widenProjectNames(ctx, localQuery)
+	widened, err := s.widenProjectNames(ctx, query)
 	if err != nil {
 		return Page{}, err
 	}
@@ -486,39 +393,7 @@ func (s *Service) ListWithSettle(ctx context.Context, query Query, settledBefore
 	if err != nil {
 		return Page{}, err
 	}
-
-	if !s.upstreamOn() {
-		return makePage(localPage.events, localPage.more, stored), nil
-	}
-
-	// Merge in legacy Java results for the short migration window so no
-	// durable subscription hangs waiting for events dispatched before cutover.
-	rawQ := encodeUpstreamQuery(remoteQuery)
-	remoteRes, uerr := s.upstream.ListEvents(ctx, rawQ)
-	if uerr != nil {
-		if bareRemoteCursor && errors.Is(uerr, upstream.ErrBadRequest) {
-			return Page{}, BadRequest("cursor names no event in the log: " + query.Cursor.ID)
-		}
-		s.log.Warn("upstream listEvents failed; serving local page", "query", rawQ, "error", uerr)
-		return makePage(localPage.events, localPage.more, stored), nil
-	}
-
-	remoteEvents := parseUpstreamList(remoteRes.Events)
-	merged := mergeEvents(localPage.events, remoteEvents, query.Order)
-
-	// Cut merged list to query.Limit and MaxPageBytes (always keeping >= 1 row).
-	cut := make([]Event, 0, min(len(merged), query.Limit))
-	var totalBytes int64
-	for _, ev := range merged {
-		sz := ev.PayloadSize()
-		if len(cut) == query.Limit || (len(cut) > 0 && totalBytes+sz > MaxPageBytes) {
-			break
-		}
-		cut = append(cut, ev)
-		totalBytes += sz
-	}
-	more := localPage.more || (remoteRes.NextCursor != nil && *remoteRes.NextCursor != "") || len(merged) > len(cut)
-	return makePage(cut, more, stored), nil
+	return makePage(localPage.events, localPage.more, stored), nil
 }
 
 func makePage(evs []Event, more, stored bool) Page {
@@ -662,112 +537,4 @@ func ptrEqual(a, b *string) bool {
 		return false
 	}
 	return *a == *b
-}
-
-func encodeUpstreamQuery(q Query) string {
-	v := url.Values{}
-	if len(q.Names) > 0 {
-		v.Set("name", strings.Join(q.Names, ","))
-	}
-	if q.Since != nil {
-		v.Set("since", FormatInstant(*q.Since))
-	}
-	if q.RawSearch != "" {
-		v.Set("q", q.RawSearch)
-	}
-	for _, f := range q.AttrFilters {
-		v.Add("attr", f.Key+"="+f.Value())
-	}
-	if q.Environment != "" {
-		v.Set("environment", q.Environment)
-	}
-	if q.Cursor != nil {
-		if q.Cursor.Resolved {
-			v.Set("cursor", q.Cursor.Format())
-		} else {
-			v.Set("cursor", q.Cursor.ID)
-		}
-	}
-	v.Set("order", q.Order.String())
-	v.Set("limit", strconv.Itoa(q.Limit))
-	return v.Encode()
-}
-
-func fromUpstream(u upstream.Event) (Event, error) {
-	occ, err := ParseInstant(u.OccurredAt)
-	if err != nil {
-		return Event{}, err
-	}
-	crt, err := ParseInstant(u.CreatedAt)
-	if err != nil {
-		crt = occ
-	}
-	upd, err := ParseInstant(u.UpdatedAt)
-	if err != nil {
-		upd = crt
-	}
-	return Event{
-		ID:            u.ID,
-		Name:          u.Name,
-		OccurredAt:    occ,
-		Payload:       u.Payload,
-		Description:   u.Description,
-		ParentID:      u.ParentID,
-		Environment:   u.Environment,
-		Publisher:     u.Publisher,
-		OriginTraceID: u.OriginTraceID,
-		OnBehalfOf:    u.OnBehalfOf,
-		Sender:        u.Sender,
-		CreatedAt:     crt,
-		UpdatedAt:     upd,
-	}, nil
-}
-
-func parseUpstreamList(in []upstream.Event) []Event {
-	out := make([]Event, 0, len(in))
-	for _, u := range in {
-		if ev, err := fromUpstream(u); err == nil {
-			out = append(out, ev)
-		}
-	}
-	return out
-}
-
-// mergeEvents deduplicates by id (local wins) and sorts in the requested total order.
-func mergeEvents(local, remote []Event, order Order) []Event {
-	seen := make(map[string]struct{}, len(local)+len(remote))
-	out := make([]Event, 0, len(local)+len(remote))
-	for _, e := range local {
-		if _, ok := seen[e.ID]; !ok {
-			seen[e.ID] = struct{}{}
-			out = append(out, e)
-		}
-	}
-	for _, e := range remote {
-		if _, ok := seen[e.ID]; !ok {
-			seen[e.ID] = struct{}{}
-			out = append(out, e)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		switch order {
-		case OrderAsc:
-			if !a.OccurredAt.Equal(b.OccurredAt) {
-				return a.OccurredAt.Before(b.OccurredAt)
-			}
-			return a.ID < b.ID
-		case OrderStored:
-			if !a.CreatedAt.Equal(b.CreatedAt) {
-				return a.CreatedAt.Before(b.CreatedAt)
-			}
-			return a.ID < b.ID
-		default: // OrderDesc
-			if !a.OccurredAt.Equal(b.OccurredAt) {
-				return a.OccurredAt.After(b.OccurredAt)
-			}
-			return a.ID > b.ID
-		}
-	})
-	return out
 }

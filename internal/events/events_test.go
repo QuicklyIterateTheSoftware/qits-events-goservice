@@ -2,11 +2,9 @@ package events_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -15,16 +13,11 @@ import (
 
 	"qits.wohlben.eu/qits-events-goservice/internal/events"
 	"qits.wohlben.eu/qits-events-goservice/internal/testkit"
-	"qits.wohlben.eu/qits-events-goservice/internal/upstream"
 )
 
 func TestMain(m *testing.M) { testkit.Main(m) }
 
 func strPtr(s string) *string { return &s }
-
-type fixedToken string
-
-func (f fixedToken) Token(context.Context) (string, error) { return string(f), nil }
 
 func TestPublishIdempotencySenderAndValidations(t *testing.T) {
 	pool := testkit.Database(t)
@@ -234,123 +227,6 @@ func TestPagingBudgetStoredOrderAndProjectNamesWidening(t *testing.T) {
 	}
 	if len(p2.Events) != 1 || p2.NextCursor != nil {
 		t.Fatalf("expected 1 remaining big event with nil cursor, got %d cursor=%v", len(p2.Events), p2.NextCursor)
-	}
-}
-
-func TestLegacyReadMergeAndStoredCursorAcrossCutover(t *testing.T) {
-	pool := testkit.Database(t)
-	ctx := context.Background()
-
-	// Legacy Java service holds 2 events written right before cutover:
-	//   java1 (stored at 10:00:00Z) - consumer's last watermark before cutover
-	//   java2 (stored at 10:00:05Z) - dispatched to Java right before cutover
-	java1ID := uuid.NewString()
-	java2ID := uuid.NewString()
-	javaEvents := map[string]upstream.Event{
-		java1ID: {
-			ID:         java1ID,
-			Name:       "BuildSuccessful",
-			OccurredAt: "2026-12-10T10:00:00Z",
-			CreatedAt:  "2026-12-10T10:00:00Z",
-			UpdatedAt:  "2026-12-10T10:00:00Z",
-			Payload:    strPtr(`{"from":"java1"}`),
-			Publisher:  strPtr("eu.wohlben.qits:qits-ci-service"),
-		},
-		java2ID: {
-			ID:         java2ID,
-			Name:       "BuildSuccessful",
-			OccurredAt: "2026-12-10T10:00:05Z",
-			CreatedAt:  "2026-12-10T10:00:05Z",
-			UpdatedAt:  "2026-12-10T10:00:05Z",
-			Payload:    strPtr(`{"from":"java2"}`),
-			Publisher:  strPtr("eu.wohlben.qits:qits-ci-service"),
-		},
-	}
-
-	javaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer svc-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		switch r.URL.Path {
-		case "/events/api/events/names":
-			_ = json.NewEncoder(w).Encode(map[string]any{"names": []string{"BuildSuccessful", "LegacyOnly"}})
-		case "/events/api/events/" + java1ID:
-			// Real Java qits-events rejects GET /events/api/events/{id} for qits:system with 403.
-			http.Error(w, "forbidden", http.StatusForbidden)
-		case "/events/api/events/" + java2ID:
-			_ = json.NewEncoder(w).Encode(map[string]any{"event": javaEvents[java2ID]})
-		case "/events/api/events":
-			// Return java2 for stored-order catch-up after bare cursor java1ID; 400 for unknown.
-			if r.URL.Query().Get("cursor") == java1ID {
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"events":     []upstream.Event{javaEvents[java2ID]},
-					"nextCursor": nil,
-				})
-				return
-			}
-			http.Error(w, "unknown cursor", http.StatusBadRequest)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer javaSrv.Close()
-
-	up, err := upstream.New(upstream.Options{
-		Origin: javaSrv.URL,
-		Tokens: fixedToken("svc-token"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cutoverTime := time.Date(2026, 12, 10, 10, 0, 10, 0, time.UTC)
-	svc := events.NewService(events.Options{
-		Pool:         pool,
-		Upstream:     up,
-		StoredSettle: 0,
-		Now:          func() time.Time { return cutoverTime },
-	})
-
-	// New Go event written after cutover.
-	goEv, err := svc.Create(ctx, events.CreateInput{
-		Name:       "BuildSuccessful",
-		OccurredAt: &cutoverTime,
-		Payload:    strPtr(`{"from":"go1"}`),
-		Publisher:  "eu.wohlben.qits:qits-ci-service",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// 1. Durable consumer reconnects with bare cursor = java1ID (only in Java!).
-	//    Must resolve via Java and return [java2, goEv] in stored order!
-	q, err := events.ParseQuery("BuildSuccessful", "", "", java1ID, "200", nil, "stored", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	settled := cutoverTime.Add(time.Minute)
-	page, err := svc.ListWithSettle(ctx, q, &settled)
-	if err != nil {
-		t.Fatalf("stored catch-up across cutover failed: %v", err)
-	}
-	if len(page.Events) != 2 || page.Events[0].ID != java2ID || page.Events[1].ID != goEv.ID {
-		t.Fatalf("expected [java2, goEv], got %+v", page.Events)
-	}
-
-	// 2. GetEvent falls back to Java for legacy ID.
-	got, err := svc.Get(ctx, java2ID)
-	if err != nil || got.ID != java2ID {
-		t.Fatalf("expected legacy GetEvent to return java2, got %+v err=%v", got, err)
-	}
-
-	// 3. Names merges local + Java alphabetically.
-	names, err := svc.Names(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(names) != 2 || names[0] != "BuildSuccessful" || names[1] != "LegacyOnly" {
-		t.Fatalf("expected merged sorted names, got %v", names)
 	}
 }
 
