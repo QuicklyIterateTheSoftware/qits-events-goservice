@@ -353,3 +353,47 @@ func TestLegacyReadMergeAndStoredCursorAcrossCutover(t *testing.T) {
 		t.Fatalf("expected merged sorted names, got %v", names)
 	}
 }
+
+func TestPreCutoverCursorFallbackWhenUpstreamOff(t *testing.T) {
+	pool := testkit.Database(t)
+	ctx := context.Background()
+	cutover := time.Date(2026, 12, 10, 16, 0, 0, 0, time.UTC)
+	after := cutover.Add(time.Minute)
+
+	svc := events.NewService(events.Options{
+		Pool:          pool,
+		StoredSettle:  0,
+		CutoverBefore: cutover,
+		Now:           func() time.Time { return after },
+	})
+	goEv, err := svc.Create(ctx, events.CreateInput{
+		Name:       "RepositoryRenamed",
+		OccurredAt: &after,
+		Payload:    strPtr(`{"repo":"demo"}`),
+		Publisher:  "eu.wohlben.qits:qits-projects-service",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settled := after.Add(time.Minute)
+
+	// 1. Pre-cutover UUIDv4 watermark (e.g. weeks-old RepositoryRenamed) resumes from Go's start.
+	q4, _ := events.ParseQuery("RepositoryRenamed", "", "", "bb930409-7b2d-4e0e-9270-cb075b39fdca", "200", nil, "stored", "")
+	p4, err := svc.ListWithSettle(ctx, q4, &settled)
+	if err != nil || len(p4.Events) != 1 || p4.Events[0].ID != goEv.ID {
+		t.Fatalf("expected pre-cutover UUIDv4 cursor to return goEv, got %+v err=%v", p4.Events, err)
+	}
+
+	// 2. Pre-cutover UUIDv7 watermark (2026-12-10T15:50:48Z) resumes from Go's start.
+	q7Old, _ := events.ParseQuery("RepositoryRenamed", "", "", "01a260a6-6a2a-7270-b788-83d9a235f585", "200", nil, "stored", "")
+	p7Old, err := svc.ListWithSettle(ctx, q7Old, &settled)
+	if err != nil || len(p7Old.Events) != 1 || p7Old.Events[0].ID != goEv.ID {
+		t.Fatalf("expected pre-cutover UUIDv7 cursor to return goEv, got %+v err=%v", p7Old.Events, err)
+	}
+
+	// 3. Post-cutover unknown UUIDv7 (timestamp in 2027) still returns 400 BadRequest.
+	q7New, _ := events.ParseQuery("RepositoryRenamed", "", "", "01a40000-0000-7000-8000-000000000001", "200", nil, "stored", "")
+	if _, err := svc.ListWithSettle(ctx, q7New, &settled); err == nil {
+		t.Fatal("expected post-cutover unknown UUIDv7 cursor to return 400")
+	}
+}

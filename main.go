@@ -104,10 +104,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	}
 
 	svc := events.NewService(events.Options{
-		Pool:         pool,
-		Upstream:     java,
-		StoredSettle: cfg.StoredSettle,
-		Log:          log,
+		Pool:          pool,
+		Upstream:      java,
+		StoredSettle:  cfg.StoredSettle,
+		CutoverBefore: cfg.CutoverBefore,
+		Log:           log,
 	})
 	svc.OnCreated(hub.Publish)
 	if certificate != nil {

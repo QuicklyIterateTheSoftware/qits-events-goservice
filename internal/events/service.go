@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -37,21 +38,23 @@ type Upstream interface {
 
 // Options configures Service.
 type Options struct {
-	Pool         *db.Pool
-	Upstream     Upstream
-	StoredSettle time.Duration
-	Now          func() time.Time
-	Log          *slog.Logger
+	Pool          *db.Pool
+	Upstream      Upstream
+	StoredSettle  time.Duration
+	CutoverBefore time.Time
+	Now           func() time.Time
+	Log           *slog.Logger
 }
 
 // Service owns every read and write operation of the event log.
 type Service struct {
-	pool         *db.Pool
-	repo         *Repository
-	upstream     Upstream
-	storedSettle time.Duration
-	now          func() time.Time
-	log          *slog.Logger
+	pool          *db.Pool
+	repo          *Repository
+	upstream      Upstream
+	storedSettle  time.Duration
+	cutoverBefore time.Time
+	now           func() time.Time
+	log           *slog.Logger
 
 	mu        sync.RWMutex
 	onCreated []func(Created)
@@ -68,12 +71,13 @@ func NewService(o Options) *Service {
 		log = slog.Default()
 	}
 	return &Service{
-		pool:         o.Pool,
-		repo:         NewRepository(o.Pool),
-		upstream:     o.Upstream,
-		storedSettle: o.StoredSettle,
-		now:          now,
-		log:          log,
+		pool:          o.Pool,
+		repo:          NewRepository(o.Pool),
+		upstream:      o.Upstream,
+		storedSettle:  o.StoredSettle,
+		cutoverBefore: o.CutoverBefore.UTC(),
+		now:           now,
+		log:           log,
 	}
 }
 
@@ -459,6 +463,12 @@ func (s *Service) ListWithSettle(ctx context.Context, query Query, settledBefore
 			// forward the bare cursor to Java's list endpoint.
 			localQuery.Cursor = nil
 			bareRemoteCursor = true
+		} else if isPreCutoverID(query.Cursor.ID, s.cutoverBefore) {
+			// After Java qits-events is retired, durable consumers for rare
+			// events (e.g. RepositoryRenamed, CertificateIssued) still hold
+			// pre-cutover watermarks. Every row in Go's DB was stored after
+			// cutover, so resume from the start of Go's DB instead of 400.
+			localQuery.Cursor = nil
 		} else {
 			return Page{}, BadRequest("cursor names no event in the log: " + query.Cursor.ID)
 		}
@@ -613,6 +623,24 @@ func firstMatch(re *regexp.Regexp, payload string) string {
 		return ""
 	}
 	return strings.ToLower(m[1])
+}
+
+// isPreCutoverID reports whether id is a legacy pre-cutover event UUID: either
+// a non-v7 UUID (e.g. UUIDv4 from before UUIDv7 adoption) or a UUIDv7 whose
+// embedded Unix millisecond timestamp precedes cutover.
+func isPreCutoverID(id string, cutover time.Time) bool {
+	if cutover.IsZero() {
+		return false
+	}
+	u, err := uuid.Parse(id)
+	if err != nil {
+		return false
+	}
+	if u.Version() != 7 {
+		return true
+	}
+	ms := int64(u[0])<<40 | int64(u[1])<<32 | int64(u[2])<<24 | int64(u[3])<<16 | int64(u[4])<<8 | int64(u[5])
+	return time.UnixMilli(ms).UTC().Before(cutover)
 }
 
 func causeOf(id string, parentID *string) (*string, error) {

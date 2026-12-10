@@ -28,6 +28,13 @@ const (
 	DefaultDBRetryDeadline       = 15 * time.Second
 	DefaultUpstreamTimeout       = 5 * time.Second
 	DefaultMaxBodyBytes          = int64(16 << 20) // 16 MiB write body ceiling
+	// DefaultCutoverBefore is the UTC timestamp of the Java -> Go cutover on
+	// 2026-12-10 (qits-3707). Once Java qits-events is retired, durable
+	// listeners for rare events (e.g. RepositoryRenamed, CertificateIssued)
+	// still hold pre-cutover UUIDs as their watermarks; treating those
+	// pre-cutover bare stored-order cursors as "start of Go's log" lets them
+	// keep polling cleanly without getting stuck on HTTP 400.
+	DefaultCutoverBefore = "2026-12-10T16:00:00Z"
 )
 
 // Ingress configures direct ingress behaviour.
@@ -47,6 +54,7 @@ type Config struct {
 	Addr, TLSAddr   string
 	Domain          string
 	JavaOrigin      string // QITS_EVENTS_JAVA_ORIGIN: origin URL or "off" (empty when off)
+	CutoverBefore   time.Time
 	StoredSettle    time.Duration
 	DBRetryDeadline time.Duration
 	UpstreamTimeout time.Duration
@@ -120,6 +128,11 @@ func Load() (Config, error) {
 	c.StoredSettle = dur("QITS_EVENTS_STORED_SETTLE", DefaultStoredSettle)
 	c.DBRetryDeadline = dur("QITS_EVENTS_DB_RETRY_DEADLINE", DefaultDBRetryDeadline)
 	c.UpstreamTimeout = dur("QITS_EVENTS_UPSTREAM_TIMEOUT", DefaultUpstreamTimeout)
+	if raw := text("QITS_EVENTS_CUTOVER_BEFORE", DefaultCutoverBefore); !strings.EqualFold(raw, "off") && !strings.EqualFold(raw, "none") {
+		ts, e := time.Parse(time.RFC3339, raw)
+		fail("QITS_EVENTS_CUTOVER_BEFORE", e)
+		c.CutoverBefore = ts.UTC()
+	}
 	c.Stream.MaxPendingBytes = bytes("QITS_EVENTS_STREAM_MAX_PENDING_BYTES", DefaultMaxPendingBytes)
 	c.Stream.MaxTotalPendingBytes = bytes("QITS_EVENTS_STREAM_MAX_TOTAL_PENDING_BYTES", DefaultMaxTotalPendingBytes)
 	c.Ingress.TLS = flag("QITS_INGRESS_TLS_ENABLED", true)
