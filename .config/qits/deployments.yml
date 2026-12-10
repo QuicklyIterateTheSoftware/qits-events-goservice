@@ -1,0 +1,33 @@
+# How qits-deployments deploys qits-events-goservice (qits-3707).
+#
+# During the short cutover beside Java qits-events, `takes_host_from: qits-events` allows both
+# deployments to claim `events` until qits-events releases it (or is retired), and
+# QITS_EVENTS_JAVA_ORIGIN defaults to http://<QITS_ENVIRONMENT>-qits-events:8080 so reads merge in
+# Java's recent events for 15-30 minutes. Set QITS_EVENTS_JAVA_ORIGIN=off and remove
+# takes_host_from once qits-events-service is retired.
+
+host: events
+takes_host_from: qits-events
+
+routes: /events
+
+exposure: private
+
+navigation-entries: platform.Events:1
+
+api-docs: /events/q/swagger-ui
+
+health_path: /events/q/health/ready
+
+tls: wildcard
+ingress: direct
+certificate_reload: memory
+
+update_order: start-first
+
+# Go services run steadily at ~20-40 MiB total container memory; 256m leaves ample headroom for
+# stream fan-out buffers (32 MiB global budget) and concurrent catch-up pages.
+memory: 256m
+
+# Own fresh database (no reuse of Java qits_events schema, per ruling 2026-12-04) and own idp client.
+resources: postgresql:db, idp:client

@@ -1,0 +1,49 @@
+{
+  "formatVersion": 2,
+  "application": "qits-events-goservice",
+  "entities": [
+    {
+      "entity": "qits.wohlben.eu/qits-events-goservice/internal/store.Event",
+      "table": "event",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "createEvent",
+          "method": "POST",
+          "path": "/events/api/events",
+          "dto": "Response5",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getEvent",
+          "method": "GET",
+          "path": "/events/api/events/{id}",
+          "dto": "Response3",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "dto": "Response2",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "publishEvent",
+          "method": "PUT",
+          "path": "/events/api/events/{id}",
+          "dto": "Response",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    }
+  ]
+}

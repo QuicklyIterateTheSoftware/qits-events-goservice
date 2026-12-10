@@ -1,0 +1,20 @@
+{
+  "events": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "DeploymentActive",
+      "occurredAt": "2026-01-01T00:00:00Z",
+      "payload": "{\"applicationName\":\"qits-ci\",\"browserHost\":\"ci.qits.example\",\"endpoints\":[{\"path\":\"/ci\",\"upstreamHost\":\"dev-qits-ci\",\"upstreamPort\":8080}],\"environmentName\":\"dev\",\"navigation\":[{\"label\":\"CI\",\"position\":10,\"slot\":\"main\",\"subpath\":\"/\"}],\"version\":\"2026.101.100000\"}",
+      "description": null,
+      "parentId": null,
+      "environment": "dev",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "publisher": "eu.wohlben.qits:qits-deployments-service",
+      "originTraceId": null,
+      "onBehalfOf": null,
+      "sender": "qits-ci"
+    }
+  ],
+  "nextCursor": null
+}

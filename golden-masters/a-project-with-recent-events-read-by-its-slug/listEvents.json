@@ -1,0 +1,65 @@
+{
+  "events": [
+    {
+      "id": "00000000-0000-4000-8000-000000000007",
+      "name": "EntityTransitioned",
+      "occurredAt": "2026-01-01T00:00:00Z",
+      "payload": "{\"entities\":[{\"archetype\":\"TICKET\",\"entityId\":\"00000000-0000-4000-8000-000000000008\",\"number\":42,\"projectId\":\"project-000000000001\",\"slug\":\"qits-42\",\"status\":\"REFINED\",\"statusBefore\":\"REPORTED\",\"title\":\"Show a project's events\"}],\"transitionedAt\":\"2026-01-01T00:00:00Z\"}",
+      "description": null,
+      "parentId": null,
+      "environment": "dev",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "publisher": "eu.wohlben.qits:qits-projects-service",
+      "originTraceId": null,
+      "onBehalfOf": null,
+      "sender": "qits-ci"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "DeploymentActive",
+      "occurredAt": "2026-01-01T00:00:00Z",
+      "payload": "{\"applicationName\":\"qits-ci\",\"commitSha\":\"0123456789abcdef0123456789abcdef01234567\",\"deploymentId\":\"00000000-0000-4000-8000-000000000009\",\"environmentName\":\"dev\",\"projectId\":\"project-000000000001\",\"version\":\"2026.101.100000\"}",
+      "description": null,
+      "parentId": null,
+      "environment": "dev",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "publisher": "eu.wohlben.qits:qits-deployments-service",
+      "originTraceId": null,
+      "onBehalfOf": null,
+      "sender": "qits-ci"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "BuildStatusChanged",
+      "occurredAt": "2026-01-01T00:00:00Z",
+      "payload": "{\"branch\":\"main\",\"commitSha\":\"0123456789abcdef0123456789abcdef01234567\",\"phase\":\"VERIFY\",\"previousStatus\":\"RUNNING\",\"projectId\":\"00000000-0000-4000-8000-000000000006\",\"repoId\":\"00000000-0000-4000-8000-00000000000a\",\"repoName\":\"qits-ci-service\",\"runId\":\"00000000-0000-4000-8000-00000000000b\",\"status\":\"SUCCEEDED\"}",
+      "description": null,
+      "parentId": null,
+      "environment": "dev",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "publisher": "eu.wohlben.qits:qits-ci-service",
+      "originTraceId": null,
+      "onBehalfOf": null,
+      "sender": "qits-ci"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "ProjectChanged",
+      "occurredAt": "2026-01-01T00:00:00Z",
+      "payload": "{\"changedAt\":\"2026-01-01T00:00:00Z\",\"projectId\":\"00000000-0000-4000-8000-000000000006\",\"projectName\":\"project-000000000001\",\"slug\":\"project-000000000001\",\"supportsEnvironments\":false}",
+      "description": null,
+      "parentId": null,
+      "environment": "dev",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z",
+      "publisher": "eu.wohlben.qits:qits-projects-service",
+      "originTraceId": null,
+      "onBehalfOf": null,
+      "sender": "qits-ci"
+    }
+  ],
+  "nextCursor": null
+}

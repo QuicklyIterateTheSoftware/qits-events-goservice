@@ -1,0 +1,6 @@
+.git
+.qits-reports
+.sbom
+pacts
+golden-masters
+*_test.go

@@ -1,0 +1,1130 @@
+{
+  "formatVersion": 1,
+  "provider": "qits-events",
+  "states": [
+    {
+      "name": "a few recent events",
+      "slug": "a-few-recent-events",
+      "params": {
+        "deploymentEventId": "00000000-0000-4000-8000-000000000001",
+        "requestEventId": "00000000-0000-4000-8000-000000000002",
+        "ticketEventId": "00000000-0000-4000-8000-000000000003"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "limit": "20"
+          },
+          "status": 200,
+          "file": "a-few-recent-events/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id",
+              "$.events[*].parentId"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project with no events",
+      "slug": "a-project-with-no-events",
+      "params": {
+        "projectId": "00000000-0000-4000-8000-000000000001",
+        "projectSlug": "project-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "attr": "projectid={projectId}",
+            "limit": "50",
+            "order": "desc"
+          },
+          "status": 200,
+          "file": "a-project-with-no-events/listEvents.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project with recent events",
+      "slug": "a-project-with-recent-events",
+      "params": {
+        "buildEventId": "00000000-0000-4000-8000-000000000001",
+        "commitEventId": "00000000-0000-4000-8000-000000000002",
+        "otherProjectEventId": "00000000-0000-4000-8000-000000000003",
+        "otherProjectId": "00000000-0000-4000-8000-000000000004",
+        "projectId": "00000000-0000-4000-8000-000000000005",
+        "releaseRequestEventId": "00000000-0000-4000-8000-000000000006",
+        "ticketEventId": "00000000-0000-4000-8000-000000000007"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "attr": "projectid={projectId}",
+            "limit": "50",
+            "order": "desc"
+          },
+          "status": 200,
+          "file": "a-project-with-recent-events/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [
+              "$.events[*].payload"
+            ],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project with recent events, filtered by name",
+      "slug": "a-project-with-recent-events-filtered-by-name",
+      "params": {
+        "buildEventId": "00000000-0000-4000-8000-000000000001",
+        "commitEventId": "00000000-0000-4000-8000-000000000002",
+        "otherProjectEventId": "00000000-0000-4000-8000-000000000003",
+        "otherProjectId": "00000000-0000-4000-8000-000000000004",
+        "projectId": "00000000-0000-4000-8000-000000000005",
+        "releaseRequestEventId": "00000000-0000-4000-8000-000000000006",
+        "ticketEventId": "00000000-0000-4000-8000-000000000007"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "attr": "projectid={projectId}",
+            "limit": "50",
+            "name": "ReleaseRequestStateChanged",
+            "order": "desc"
+          },
+          "status": 200,
+          "file": "a-project-with-recent-events-filtered-by-name/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [
+              "$.events[*].payload"
+            ],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project with recent events, read by its slug",
+      "slug": "a-project-with-recent-events-read-by-its-slug",
+      "params": {
+        "buildEventId": "00000000-0000-4000-8000-000000000001",
+        "deployEventId": "00000000-0000-4000-8000-000000000002",
+        "otherProjectEventId": "00000000-0000-4000-8000-000000000003",
+        "otherProjectId": "00000000-0000-4000-8000-000000000004",
+        "projectChangedEventId": "00000000-0000-4000-8000-000000000005",
+        "projectId": "00000000-0000-4000-8000-000000000006",
+        "projectSlug": "project-000000000001",
+        "ticketEventId": "00000000-0000-4000-8000-000000000007"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "attr": "projectid={projectSlug}",
+            "limit": "50",
+            "order": "desc"
+          },
+          "status": 200,
+          "file": "a-project-with-recent-events-read-by-its-slug/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [
+              "$.events[*].payload"
+            ],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a repository with a finalized release request",
+      "slug": "a-repository-with-a-finalized-release-request",
+      "params": {
+        "olderEventId": "00000000-0000-4000-8000-000000000001",
+        "projectId": "00000000-0000-4000-8000-000000000002",
+        "releaseEventId": "00000000-0000-4000-8000-000000000003",
+        "repositoryName": "qits-ci-service"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "attr": [
+              "reponame={repositoryName}",
+              "state=finalized",
+              "projectid={projectId}"
+            ],
+            "limit": "1",
+            "name": "ReleaseRequestStateChanged",
+            "order": "desc"
+          },
+          "status": 200,
+          "file": "a-repository-with-a-finalized-release-request/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [
+              "$.events[*].payload",
+              "$.nextCursor"
+            ],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a repository with a release",
+      "slug": "a-repository-with-a-release",
+      "params": {
+        "olderEventId": "00000000-0000-4000-8000-000000000001",
+        "projectId": "00000000-0000-4000-8000-000000000002",
+        "releaseEventId": "00000000-0000-4000-8000-000000000003",
+        "repositoryName": "qits-ci-service"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "attr": [
+              "repositoryname={repositoryName}",
+              "projectid={projectId}"
+            ],
+            "limit": "1",
+            "name": "SCMRelease",
+            "order": "desc"
+          },
+          "status": 200,
+          "file": "a-repository-with-a-release/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [
+              "$.events[*].payload",
+              "$.nextCursor"
+            ],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an event of a project with a cause and effects",
+      "slug": "an-event-of-a-project-with-a-cause-and-effects",
+      "params": {
+        "causeId": "00000000-0000-4000-8000-000000000002",
+        "eventId": "00000000-0000-4000-8000-000000000003",
+        "projectId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getEvent",
+          "method": "GET",
+          "path": "/events/api/events/{eventId}",
+          "status": 200,
+          "file": "an-event-of-a-project-with-a-cause-and-effects/getEvent.json",
+          "frozen": {
+            "ids": [
+              "$.event.id",
+              "$.event.parentId"
+            ],
+            "instants": [
+              "$.event.occurredAt",
+              "$.event.createdAt",
+              "$.event.updatedAt"
+            ],
+            "strings": [
+              "$.event.payload"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "parentId": "{eventId}"
+          },
+          "status": 200,
+          "file": "an-event-of-a-project-with-a-cause-and-effects/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id",
+              "$.events[*].parentId"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [
+              "$.events[*].payload"
+            ],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an event of a project with no effects",
+      "slug": "an-event-of-a-project-with-no-effects",
+      "params": {
+        "eventId": "00000000-0000-4000-8000-000000000002",
+        "projectId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "parentId": "{eventId}"
+          },
+          "status": 200,
+          "file": "an-event-of-a-project-with-no-effects/listEvents.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an event with the given id",
+      "slug": "an-event-with-the-given-id",
+      "params": {
+        "eventId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "deleteEvent",
+          "method": "DELETE",
+          "path": "/events/api/events/{eventId}",
+          "status": 200,
+          "file": "an-event-with-the-given-id/deleteEvent.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "getEvent",
+          "method": "GET",
+          "path": "/events/api/events/{eventId}",
+          "status": 200,
+          "file": "an-event-with-the-given-id/getEvent.json",
+          "frozen": {
+            "ids": [
+              "$.event.id"
+            ],
+            "instants": [
+              "$.event.occurredAt",
+              "$.event.createdAt",
+              "$.event.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "publishEvent",
+          "method": "PUT",
+          "path": "/events/api/events/{eventId}",
+          "body": {
+            "name": "DeploymentActive",
+            "occurredAt": "2026-01-01T00:00:00Z",
+            "payload": "{\"application\":\"qits-eventstream-pact\"}",
+            "description": null,
+            "parentId": null,
+            "environment": null,
+            "publisher": "eu.wohlben.qits:qits-deployments-service"
+          },
+          "status": 400,
+          "file": "an-event-with-the-given-id/publishEvent.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [
+              "$.message"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "DeploymentActive events to catch up on",
+      "slug": "deploymentactive-events-to-catch-up-on",
+      "params": {
+        "firstEventId": "00000000-0000-4000-8000-000000000001",
+        "secondEventId": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "cursor": "2100-01-01T00:00:00Z,00000000-0000-0000-0000-000000000000",
+            "limit": "200",
+            "name": "DeploymentActive",
+            "order": "asc"
+          },
+          "status": 200,
+          "file": "deploymentactive-events-to-catch-up-on/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "events in a window to page back through",
+      "slug": "events-in-a-window-to-page-back-through",
+      "params": {
+        "cursor": "2100-01-01T00:00:10.000001Z,0",
+        "firstEventId": "00000000-0000-4000-8000-000000000001",
+        "limit": "2",
+        "secondEventId": "00000000-0000-4000-8000-000000000002",
+        "since": "2100-01-01T00:00:00Z",
+        "thirdEventId": "00000000-0000-4000-8000-000000000003",
+        "until": "2100-01-01T00:00:10Z"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "cursor": "{cursor}",
+            "limit": "{limit}",
+            "order": "desc",
+            "since": "{since}"
+          },
+          "status": 200,
+          "file": "events-in-a-window-to-page-back-through/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id",
+              "$.events[*].parentId"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [
+              "$.nextCursor"
+            ],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "events of two names",
+      "slug": "events-of-two-names",
+      "params": {
+        "firstName": "GoldenMasterAlpha",
+        "secondName": "GoldenMasterBeta"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEventNames",
+          "method": "GET",
+          "path": "/events/api/events/names",
+          "status": 200,
+          "file": "events-of-two-names/listEventNames.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": "$.names"
+          }
+        }
+      ]
+    },
+    {
+      "name": "events to catch up on",
+      "slug": "events-to-catch-up-on",
+      "params": {
+        "firstEventId": "00000000-0000-4000-8000-000000000001",
+        "secondEventId": "00000000-0000-4000-8000-000000000002",
+        "thirdEventId": "00000000-0000-4000-8000-000000000003"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "cursor": "2100-01-01T00:00:00Z,00000000-0000-0000-0000-000000000000",
+            "limit": "200",
+            "order": "asc"
+          },
+          "status": 200,
+          "file": "events-to-catch-up-on/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id",
+              "$.events[*].parentId"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "events to catch up on, fifty at a time",
+      "slug": "events-to-catch-up-on-fifty-at-a-time",
+      "params": {
+        "cursor": "2100-01-01T00:00:00Z,00000000-0000-4000-8000-000000000001",
+        "firstEventId": "00000000-0000-4000-8000-000000000002",
+        "secondEventId": "00000000-0000-4000-8000-000000000003",
+        "thirdEventId": "00000000-0000-4000-8000-000000000004"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "cursor": "{cursor}",
+            "limit": "50",
+            "order": "asc"
+          },
+          "status": 200,
+          "file": "events-to-catch-up-on-fifty-at-a-time/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id",
+              "$.events[*].parentId"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "more than a page of DeploymentActive events",
+      "slug": "more-than-a-page-of-deploymentactive-events",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "limit": "200",
+            "name": "DeploymentActive",
+            "order": "asc"
+          },
+          "status": 200,
+          "file": "more-than-a-page-of-deploymentactive-events/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [
+              "$.nextCursor"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no event recorded by hand",
+      "slug": "no-event-recorded-by-hand",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "createEvent",
+          "method": "POST",
+          "path": "/events/api/events",
+          "body": {
+            "name": "ManualNote",
+            "occurredAt": "2100-01-01T00:00:00Z",
+            "payload": "{\"note\":\"recorded by hand\"}",
+            "description": "recorded by hand",
+            "parentId": null,
+            "environment": null,
+            "publisher": "eu.wohlben.qits:qits-events-frontend"
+          },
+          "status": 200,
+          "file": "no-event-recorded-by-hand/createEvent.json",
+          "frozen": {
+            "ids": [
+              "$.event.id"
+            ],
+            "instants": [
+              "$.event.occurredAt",
+              "$.event.createdAt",
+              "$.event.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no event with the given id",
+      "slug": "no-event-with-the-given-id",
+      "params": {
+        "eventId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getEvent",
+          "method": "GET",
+          "path": "/events/api/events/{eventId}",
+          "status": 404,
+          "file": "no-event-with-the-given-id/getEvent.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [
+              "$.message"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "publishEvent",
+          "method": "PUT",
+          "path": "/events/api/events/{eventId}",
+          "body": {
+            "name": "DeploymentActive",
+            "occurredAt": "2026-01-01T00:00:00Z",
+            "payload": "{\"application\":\"qits-eventstream-pact\"}",
+            "description": null,
+            "parentId": null,
+            "environment": null,
+            "publisher": "eu.wohlben.qits:qits-deployments-service"
+          },
+          "status": 201,
+          "file": "no-event-with-the-given-id/publishEvent.json",
+          "frozen": {
+            "ids": [
+              "$.event.id"
+            ],
+            "instants": [
+              "$.event.occurredAt",
+              "$.event.createdAt",
+              "$.event.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no events",
+      "slug": "no-events",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "limit": "20"
+          },
+          "status": 200,
+          "file": "no-events/listEvents.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": "$.events"
+          }
+        },
+        {
+          "operationId": "streamEvents",
+          "method": "GET",
+          "path": "/events/api/stream",
+          "query": {
+            "names": "DeploymentActive"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "Content-Type": "text/event-stream"
+          },
+          "file": null,
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "responseHeaders": [
+              "Content-Type"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "one DeploymentActive event",
+      "slug": "one-deploymentactive-event",
+      "params": {
+        "eventId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "limit": "1",
+            "name": "DeploymentActive"
+          },
+          "status": 200,
+          "file": "one-deploymentactive-event/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "one SCMRelease event",
+      "slug": "one-scmrelease-event",
+      "params": {
+        "eventId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "limit": "1",
+            "name": "SCMRelease"
+          },
+          "status": 200,
+          "file": "one-scmrelease-event/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "one SoftwareRelease event",
+      "slug": "one-softwarerelease-event",
+      "params": {
+        "eventId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "limit": "1",
+            "name": "SoftwareRelease"
+          },
+          "status": 200,
+          "file": "one-softwarerelease-event/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "project lifecycle events",
+      "slug": "project-lifecycle-events",
+      "params": {
+        "changedEventId": "00000000-0000-4000-8000-000000000001",
+        "createdEventId": "00000000-0000-4000-8000-000000000002",
+        "deletedEventId": "00000000-0000-4000-8000-000000000003",
+        "deletedProjectId": "00000000-0000-4000-8000-000000000004",
+        "projectId": "00000000-0000-4000-8000-000000000005"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "cursor": "2100-01-01T00:00:00Z,00000000-0000-0000-0000-000000000000",
+            "limit": "200",
+            "name": "ProjectCreated,ProjectChanged,ProjectDeleted",
+            "order": "asc"
+          },
+          "status": 200,
+          "file": "project-lifecycle-events/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [
+              "$.events[*].payload"
+            ],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "SCMRelease events to catch up on",
+      "slug": "scmrelease-events-to-catch-up-on",
+      "params": {
+        "firstEventId": "00000000-0000-4000-8000-000000000001",
+        "secondEventId": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "cursor": "2100-01-01T00:00:00Z,00000000-0000-0000-0000-000000000000",
+            "limit": "200",
+            "name": "SCMRelease",
+            "order": "asc"
+          },
+          "status": 200,
+          "file": "scmrelease-events-to-catch-up-on/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "SoftwareRelease events to catch up on",
+      "slug": "softwarerelease-events-to-catch-up-on",
+      "params": {
+        "firstEventId": "00000000-0000-4000-8000-000000000001",
+        "secondEventId": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "cursor": "2100-01-01T00:00:00Z,00000000-0000-0000-0000-000000000000",
+            "limit": "200",
+            "name": "SoftwareRelease",
+            "order": "asc"
+          },
+          "status": 200,
+          "file": "softwarerelease-events-to-catch-up-on/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "the cause of a project event",
+      "slug": "the-cause-of-a-project-event",
+      "params": {
+        "eventId": "00000000-0000-4000-8000-000000000002",
+        "projectId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getEvent",
+          "method": "GET",
+          "path": "/events/api/events/{eventId}",
+          "status": 200,
+          "file": "the-cause-of-a-project-event/getEvent.json",
+          "frozen": {
+            "ids": [
+              "$.event.id"
+            ],
+            "instants": [
+              "$.event.occurredAt",
+              "$.event.createdAt",
+              "$.event.updatedAt"
+            ],
+            "strings": [
+              "$.event.payload"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "parentId": "{eventId}"
+          },
+          "status": 200,
+          "file": "the-cause-of-a-project-event/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id",
+              "$.events[*].parentId"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [
+              "$.events[*].payload"
+            ],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "the newest event",
+      "slug": "the-newest-event",
+      "params": {
+        "firstEventId": "00000000-0000-4000-8000-000000000001",
+        "secondEventId": "00000000-0000-4000-8000-000000000002"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listEvents",
+          "method": "GET",
+          "path": "/events/api/events",
+          "query": {
+            "limit": "1",
+            "order": "desc"
+          },
+          "status": 200,
+          "file": "the-newest-event/listEvents.json",
+          "frozen": {
+            "ids": [
+              "$.events[*].id"
+            ],
+            "instants": [
+              "$.events[*].occurredAt",
+              "$.events[*].createdAt",
+              "$.events[*].updatedAt"
+            ],
+            "strings": [
+              "$.nextCursor"
+            ],
+            "listFilteredTo": "$.events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "the same event published before",
+      "slug": "the-same-event-published-before",
+      "params": {
+        "eventId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "publishEvent",
+          "method": "PUT",
+          "path": "/events/api/events/{eventId}",
+          "body": {
+            "name": "DeploymentActive",
+            "occurredAt": "2026-01-01T00:00:00Z",
+            "payload": "{\"application\":\"qits-eventstream-pact\"}",
+            "description": null,
+            "parentId": null,
+            "environment": null,
+            "publisher": "eu.wohlben.qits:qits-deployments-service"
+          },
+          "status": 200,
+          "file": "the-same-event-published-before/publishEvent.json",
+          "frozen": {
+            "ids": [
+              "$.event.id"
+            ],
+            "instants": [
+              "$.event.occurredAt",
+              "$.event.createdAt",
+              "$.event.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    }
+  ]
+}

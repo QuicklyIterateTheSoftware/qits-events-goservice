@@ -1,0 +1,109 @@
+package main
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-events-goservice/internal/testkit"
+	"qits.wohlben.eu/qits-integrations-golib/pgtest"
+)
+
+func TestMain(m *testing.M) { testkit.Main(m) }
+
+func TestRunLifecycle(t *testing.T) {
+	idp := testkit.NewIdp(t)
+	u, err := url.Parse(pgtest.DSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := u.User.Username()
+	pass, _ := u.User.Password()
+
+	t.Setenv("QITS_DOMAIN", "example.test")
+	t.Setenv("QITS_HTTP_ADDR", "127.0.0.1:0")
+	t.Setenv("QITS_EVENTS_JAVA_ORIGIN", "off")
+	t.Setenv("QITS_RESOURCE_DB_URL", "jdbc:postgresql://"+u.Host+u.Path)
+	t.Setenv("QITS_RESOURCE_DB_USERNAME", user)
+	t.Setenv("QITS_RESOURCE_DB_PASSWORD", pass)
+	t.Setenv("QITS_RESOURCE_IDP_URL", idp.URL)
+	t.Setenv("QITS_RESOURCE_IDP_CLIENT_ID", "test-events")
+	t.Setenv("QITS_RESOURCE_IDP_CLIENT_SECRET", "test-secret")
+	t.Setenv("QITS_IDP_ISSUER", idp.URL)
+	t.Setenv("QITS_IDP_JWKS_URI", idp.URL+"/jwks")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	addrCh := make(chan net.Addr, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- run(ctx, func(plain, _ net.Addr) {
+			addrCh <- plain
+		})
+	}()
+
+	var addr net.Addr
+	select {
+	case addr = <-addrCh:
+	case err := <-errCh:
+		t.Fatalf("run exited early: %v", err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for server to listen")
+	}
+
+	base := "http://" + addr.String()
+
+	// Health probes are open without a bearer.
+	for _, path := range []string{"/events/q/health/live", "/events/q/health/ready"} {
+		res, err := http.Get(base + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", path, res.StatusCode)
+		}
+	}
+
+	// Publish and read an event with a real RS256 bearer.
+	bearer := idp.Mint(t, []string{"qits:system"}, map[string]any{"sub": "qits-ci"})
+	req, _ := http.NewRequest(http.MethodPut, base+"/events/api/events/00000000-0000-4000-8000-000000000099",
+		strings.NewReader(`{"name":"TestStarted","occurredAt":"2026-01-01T00:00:00Z","payload":"{\"ok\":true}","publisher":"qits-events-goservice"}`))
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("PUT status = %d, want 201", res.StatusCode)
+	}
+
+	getReq, _ := http.NewRequest(http.MethodGet, base+"/events/api/events/00000000-0000-4000-8000-000000000099", nil)
+	getReq.Header.Set("Authorization", "Bearer "+bearer)
+	getRes, err := http.DefaultClient.Do(getReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	getRes.Body.Close()
+	if getRes.StatusCode != http.StatusOK {
+		t.Fatalf("GET status = %d, want 200", getRes.StatusCode)
+	}
+
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("shutdown returned error: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for graceful shutdown")
+	}
+}
