@@ -410,16 +410,3 @@ func ParseQuery(name, since, q, cursor, limit string, attrs []string, order, env
 		Limit:       lim,
 	}, nil
 }
-
-// PayloadSize returns the UTF-8 byte length of payload + description, matching
-// Postgres octet_length(coalesce(payload,'')) + octet_length(coalesce(description,'')).
-func (e Event) PayloadSize() int64 {
-	var n int64
-	if e.Payload != nil {
-		n += int64(len(*e.Payload))
-	}
-	if e.Description != nil {
-		n += int64(len(*e.Description))
-	}
-	return n
-}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-events-goservice/internal/config"
 	"qits.wohlben.eu/qits-events-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 )
@@ -104,5 +106,43 @@ func TestRunLifecycle(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for graceful shutdown")
+	}
+}
+
+func TestLoggerAndCertificateHelpers(t *testing.T) {
+	var buf bytes.Buffer
+	log := newLogger(Publisher, false, &buf)
+	log.With("k", "v").WithGroup("g").Info("hello")
+	if !strings.Contains(buf.String(), "hello") {
+		t.Fatalf("expected log output, got %q", buf.String())
+	}
+
+	// fanoutHandler methods with exporting=true
+	var buf2 bytes.Buffer
+	flog := newLogger(Publisher, true, &buf2)
+	flog.With("a", "b").WithGroup("grp").Info("fanout-msg")
+	if !strings.Contains(buf2.String(), "fanout-msg") {
+		t.Fatalf("expected fanout output, got %q", buf2.String())
+	}
+
+	// certificateFromEnv branches: TLS disabled, unset files, invalid file error.
+	if h, err := certificateFromEnv(config.Config{Ingress: config.Ingress{TLS: false}}, nil); h != nil || err != nil {
+		t.Fatalf("TLS disabled: h=%v err=%v", h, err)
+	}
+	t.Setenv("QITS_TLS_CERT_FILE", "")
+	t.Setenv("QITS_TLS_KEY_FILE", "")
+	if h, err := certificateFromEnv(config.Config{Ingress: config.Ingress{TLS: true}}, nil); h != nil || err != nil {
+		t.Fatalf("unset files: h=%v err=%v", h, err)
+	}
+	t.Setenv("QITS_TLS_CERT_FILE", "/nonexistent/cert.pem")
+	t.Setenv("QITS_TLS_KEY_FILE", "/nonexistent/key.pem")
+	if _, err := certificateFromEnv(config.Config{Ingress: config.Ingress{TLS: true}}, nil); err == nil {
+		t.Fatal("expected error loading nonexistent cert files")
+	}
+
+	// run() fails fast when required env is missing.
+	t.Setenv("QITS_DOMAIN", "")
+	if err := run(context.Background(), nil); err == nil {
+		t.Fatal("expected run() to fail without QITS_DOMAIN")
 	}
 }

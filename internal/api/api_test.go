@@ -114,3 +114,120 @@ func TestWebSocketBearerSubprotocol(t *testing.T) {
 		t.Fatalf("expected negotiated subprotocol %q, got %q", auth.WebSocketBearerMarker, resp.Header.Get("Sec-WebSocket-Protocol"))
 	}
 }
+
+func TestAllRoutesAndErrorResponses(t *testing.T) {
+	env := testkit.Start(t, testkit.Options{})
+	adminTok := env.Idp.Mint(t, []string{"qits:admin"}, map[string]any{"sub": "alice"})
+	sysTok := env.Idp.Mint(t, []string{"qits:system"}, map[string]any{"sub": "dev-ci"})
+	otherSysTok := env.Idp.Mint(t, []string{"qits:system"}, map[string]any{"sub": "dev-other"})
+
+	// Health started probe.
+	res, body := env.Request(t, "GET", "/events/q/health/started", "", "")
+	if res.StatusCode != 200 || !strings.Contains(body, "UP") {
+		t.Fatalf("health started: %d %s", res.StatusCode, body)
+	}
+
+	// Create parent + child via POST, including bad JSON / empty body / bad occurredAt / validation 400.
+	for _, bad := range []string{"", "{bad", `{"name":"X","occurredAt":"not-a-date","publisher":"p"}`, `{"name":"","publisher":"p"}`} {
+		res, _ = env.Request(t, "POST", "/events/api/events", adminTok, bad)
+		if res.StatusCode != 400 {
+			t.Fatalf("POST %q got %d, want 400", bad, res.StatusCode)
+		}
+	}
+	res, body = env.Request(t, "POST", "/events/api/events", adminTok, `{"name":"RootEvent","occurredAt":"2026-12-10T10:00:00Z","publisher":"ui"}`)
+	if res.StatusCode != 200 {
+		t.Fatalf("POST root: %d %s", res.StatusCode, body)
+	}
+	var rootResp struct {
+		Event struct {
+			ID string `json:"id"`
+		} `json:"event"`
+	}
+	_ = json.Unmarshal([]byte(body), &rootResp)
+
+	res, body = env.Request(t, "POST", "/events/api/events", adminTok, `{"name":"ChildEvent","parentId":"`+rootResp.Event.ID+`","publisher":"ui"}`)
+	if res.StatusCode != 200 {
+		t.Fatalf("POST child: %d %s", res.StatusCode, body)
+	}
+
+	// GET /events/api/events/names -> both names.
+	res, body = env.Request(t, "GET", "/events/api/events/names", adminTok, "")
+	if res.StatusCode != 200 || !strings.Contains(body, "ChildEvent") || !strings.Contains(body, "RootEvent") {
+		t.Fatalf("GET names: %d %s", res.StatusCode, body)
+	}
+
+	// GET /events/api/events?parentId=... -> returns child.
+	res, body = env.Request(t, "GET", "/events/api/events?parentId="+rootResp.Event.ID, adminTok, "")
+	if res.StatusCode != 200 || !strings.Contains(body, "ChildEvent") {
+		t.Fatalf("GET parentId: %d %s", res.StatusCode, body)
+	}
+
+	// GET /events/api/events?limit=1 -> nextCursor populated!
+	res, body = env.Request(t, "GET", "/events/api/events?limit=1", adminTok, "")
+	if res.StatusCode != 200 || !strings.Contains(body, `"nextCursor":"2026-`) {
+		t.Fatalf("GET limit=1 expected nextCursor: %d %s", res.StatusCode, body)
+	}
+
+	// GET /events/api/events with bad query -> 400.
+	res, _ = env.Request(t, "GET", "/events/api/events?order=sideways", adminTok, "")
+	if res.StatusCode != 400 {
+		t.Fatalf("GET bad order: got %d, want 400", res.StatusCode)
+	}
+
+	// GET /events/api/events/{id} -> 200 found, 404 missing.
+	res, _ = env.Request(t, "GET", "/events/api/events/"+rootResp.Event.ID, adminTok, "")
+	if res.StatusCode != 200 {
+		t.Fatalf("GET found: %d", res.StatusCode)
+	}
+	res, _ = env.Request(t, "GET", "/events/api/events/"+uuid.NewString(), adminTok, "")
+	if res.StatusCode != 404 {
+		t.Fatalf("GET missing: got %d, want 404", res.StatusCode)
+	}
+
+	// PUT bad JSON, bad occurredAt, 201 create, 200 replay, 403 different sender (checked before 400!), 400 same sender mismatch.
+	pubID := uuid.NewString()
+	for _, bad := range []string{"", "{bad", `{"name":"X","occurredAt":"bad","publisher":"p"}`} {
+		res, _ = env.Request(t, "PUT", "/events/api/events/"+pubID, sysTok, bad)
+		if res.StatusCode != 400 {
+			t.Fatalf("PUT %q got %d, want 400", bad, res.StatusCode)
+		}
+	}
+	goodPut := `{"name":"Deployed","occurredAt":"2026-12-10T10:00:00Z","payload":"{\"v\":1}","publisher":"eu.wohlben.qits:qits-ci-service"}`
+	res, _ = env.Request(t, "PUT", "/events/api/events/"+pubID, sysTok, goodPut)
+	if res.StatusCode != 201 {
+		t.Fatalf("PUT create: %d", res.StatusCode)
+	}
+	res, _ = env.Request(t, "PUT", "/events/api/events/"+pubID, sysTok, goodPut)
+	if res.StatusCode != 200 {
+		t.Fatalf("PUT replay: got %d, want 200", res.StatusCode)
+	}
+	diffPut := `{"name":"Deployed","occurredAt":"2026-12-10T10:00:00Z","payload":"{\"v\":2}","publisher":"eu.wohlben.qits:qits-ci-service"}`
+	res, _ = env.Request(t, "PUT", "/events/api/events/"+pubID, otherSysTok, diffPut)
+	if res.StatusCode != 403 {
+		t.Fatalf("PUT wrong sender: got %d, want 403", res.StatusCode)
+	}
+	res, _ = env.Request(t, "PUT", "/events/api/events/"+pubID, sysTok, diffPut)
+	if res.StatusCode != 400 {
+		t.Fatalf("PUT same sender mismatch: got %d, want 400", res.StatusCode)
+	}
+
+	// DELETE missing -> 404.
+	res, _ = env.Request(t, "DELETE", "/events/api/events/"+uuid.NewString(), adminTok, "")
+	if res.StatusCode != 404 {
+		t.Fatalf("DELETE missing: got %d, want 404", res.StatusCode)
+	}
+
+	// Body larger than 16 MiB cap -> 400 request body too large.
+	huge := `{"name":"Huge","publisher":"p","payload":"` + strings.Repeat("a", 16*1024*1024+128) + `"}`
+	res, body = env.Request(t, "POST", "/events/api/events", adminTok, huge)
+	if res.StatusCode != 400 || !strings.Contains(body, "too large") {
+		t.Fatalf("huge POST: got %d %s", res.StatusCode, body)
+	}
+
+	// Non-domain error (closed DB pool) -> 500 Internal Server Error.
+	env.Pool.Close()
+	res, body = env.Request(t, "GET", "/events/api/events/names", adminTok, "")
+	if res.StatusCode != 500 || !strings.Contains(body, "Internal Server Error") {
+		t.Fatalf("closed DB names: got %d %s", res.StatusCode, body)
+	}
+}
