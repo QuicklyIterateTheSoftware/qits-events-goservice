@@ -1,6 +1,6 @@
 {
   "formatVersion": 2,
-  "application": "qits-events-goservice",
+  "application": "qits-events",
   "entities": [
     {
       "entity": "qits.wohlben.eu/qits-events-goservice/internal/store.Event",
