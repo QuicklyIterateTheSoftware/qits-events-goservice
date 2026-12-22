@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "commands": {
+    "events names": {},
+    "events show": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    }
+  }
+}

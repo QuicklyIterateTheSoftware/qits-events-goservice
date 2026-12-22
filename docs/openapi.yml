@@ -236,6 +236,12 @@ paths:
   /events/api/events/names:
     get:
       operationId: listEventNames
+      x-qits-action:
+        version: 1
+        command: events names
+        summary: List the names of all events in the events log.
+        examples:
+        - qits events names
       responses:
         "200":
           description: OK
@@ -299,8 +305,25 @@ paths:
         - qits:system
     get:
       operationId: getEvent
+      x-qits-action:
+        version: 1
+        command: events show
+        summary: "Show one event of the events log: its name, when it happened, who
+          published it, what caused it, and its payload."
+        notes:
+        - "In -o json, the payload is a text that holds JSON, unlike in `qits events`."
+        - An event nobody knows is HTTP 404.
+        examples:
+        - qits events show <id>
+        - qits events show <id> -o json
+        args:
+          id: { position: 1 }
+        output:
+          columns: [event.id, event.name, event.occurredAt, event.publisher, event.parentId,
+            event.payload]
       parameters:
       - name: id
+        description: "The event's id, as `qits events` and `qits events query` print it."
         in: path
         required: true
         schema:
