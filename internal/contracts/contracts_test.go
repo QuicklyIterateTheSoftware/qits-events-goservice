@@ -26,7 +26,10 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 )
 
-func TestMain(m *testing.M) { testkit.Main(m) }
+func TestMain(m *testing.M) {
+	contracts.RoleFindingsFail = true
+	testkit.Main(m)
+}
 
 func start(t *testing.T) (*testkit.Env, *states, func(*http.Request)) {
 	env := testkit.Start(t, testkit.Options{})
@@ -40,7 +43,29 @@ func TestOpenAPI(t *testing.T) {
 	env, _, _ := start(t)
 	contracts.CheckOpenAPI(t, contracts.OpenAPIOptions{
 		Register: func(m contracts.Mux) {
-			env.Handler.RegisterDocumented(m)
+			env.Handler.Register(m)
+		},
+	})
+}
+
+// TestRoles holds the roles docs/openapi.yml names to the running service.
+func TestRoles(t *testing.T) {
+	env, s, _ := start(t)
+	contracts.CheckRoles(t, contracts.RolesOptions{
+		Golden: contracts.GoldenOptions{
+			BaseURL: env.URL,
+			Setup: func(t *testing.T, state string) map[string]any {
+				setup, ok := s.handlers()[state]
+				if !ok {
+					t.Fatalf("no provider state %q", state)
+				}
+				s.t = t
+				s.reset()
+				return setup().params
+			},
+		},
+		Authorization: func(t *testing.T, roles ...string) string {
+			return "Bearer " + env.Idp.Mint(t, roles, nil)
 		},
 	})
 }
