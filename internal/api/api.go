@@ -111,7 +111,7 @@ func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 	if parentID := q.Get("parentId"); strings.TrimSpace(parentID) != "" {
 		children, err := h.Service.ListChildrenOf(r.Context(), parentID)
 		if err != nil {
-			h.writeError(w, "listChildrenOf", err)
+			h.writeError(w, r, "listChildrenOf", err)
 			return
 		}
 		h.writePage(w, listResponse{Events: toDTOs(children), NextCursor: nil})
@@ -129,12 +129,12 @@ func (h Handler) list(w http.ResponseWriter, r *http.Request) {
 		q.Get("environment"),
 	)
 	if err != nil {
-		h.writeError(w, "listEvents", err)
+		h.writeError(w, r, "listEvents", err)
 		return
 	}
 	page, err := h.Service.List(r.Context(), parsed)
 	if err != nil {
-		h.writeError(w, "listEvents", err)
+		h.writeError(w, r, "listEvents", err)
 		return
 	}
 	var next *string
@@ -163,7 +163,7 @@ func (h Handler) writePage(w http.ResponseWriter, resp listResponse) {
 func (h Handler) names(w http.ResponseWriter, r *http.Request) {
 	names, err := h.Service.Names(r.Context())
 	if err != nil {
-		h.writeError(w, "listEventNames", err)
+		h.writeError(w, r, "listEventNames", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -175,7 +175,7 @@ func (h Handler) get(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	ev, err := h.Service.Get(r.Context(), id)
 	if err != nil {
-		h.writeError(w, "getEvent", err)
+		h.writeError(w, r, "getEvent", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -219,7 +219,7 @@ func (h Handler) create(w http.ResponseWriter, r *http.Request) {
 		Sender:      callerSubject(r),
 	})
 	if err != nil {
-		h.writeError(w, "createEvent", err)
+		h.writeError(w, r, "createEvent", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -269,7 +269,7 @@ func (h Handler) publish(w http.ResponseWriter, r *http.Request) {
 		Sender:        callerSubject(r),
 	})
 	if err != nil {
-		h.writeError(w, "publishEvent", err)
+		h.writeError(w, r, "publishEvent", err)
 		return
 	}
 	status := http.StatusOK
@@ -284,7 +284,7 @@ func (h Handler) publish(w http.ResponseWriter, r *http.Request) {
 func (h Handler) delete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if err := h.Service.Delete(r.Context(), id); err != nil {
-		h.writeError(w, "deleteEvent", err)
+		h.writeError(w, r, "deleteEvent", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -324,7 +324,7 @@ func decodeJSON(r *http.Request, dst any) error {
 	return nil
 }
 
-func (h Handler) writeError(w http.ResponseWriter, op string, err error) {
+func (h Handler) writeError(w http.ResponseWriter, r *http.Request, op string, err error) {
 	var dom *events.Error
 	if errors.As(err, &dom) {
 		msg := dom.Message
@@ -334,7 +334,11 @@ func (h Handler) writeError(w http.ResponseWriter, op string, err error) {
 		writeMessage(w, dom.Status, msg)
 		return
 	}
-	h.log().Error("request failed", "operation", op, "error", err)
+	level := slog.LevelError
+	if httpx.CallerGone(r, err) {
+		level = slog.LevelDebug // the caller left; nothing is wrong here (qits-4800)
+	}
+	h.log().Log(r.Context(), level, "request failed", "operation", op, "error", err)
 	writeMessage(w, http.StatusInternalServerError, "Internal Server Error")
 }
 
