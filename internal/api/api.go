@@ -115,7 +115,7 @@ func (h Handler) ListEvents(ctx context.Context, call apigen.ListEventsCall) (no
 		if err != nil {
 			return none, err
 		}
-		return apigen.ListEvents200(apigen.Response2{Events: toDTOs(children)}), nil
+		return apigen.ListEvents200(apigen.Response2{Events: toDTOs(children), NextCursor: nil}), nil
 	}
 	parsed, err := events.ParseQuery(call.Name(), call.Since(), call.Q(), call.Cursor(), call.Limit(), call.Attr(), call.Order(), call.Environment())
 	var page events.Page
@@ -295,7 +295,7 @@ func instantOf(raw apigen.Instant) (*time.Time, error) {
 func refused(err error, status int) (apigen.ErrorMessage, bool) {
 	var dom *events.Error
 	if !errors.As(err, &dom) || dom.Status != status {
-		return apigen.ErrorMessage{}, false
+		return apigen.ErrorMessage{Message: ""}, false
 	}
 	if strings.TrimSpace(dom.Message) == "" {
 		return apigen.ErrorMessage{Message: http.StatusText(dom.Status)}, true
