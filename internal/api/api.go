@@ -82,15 +82,13 @@ func (h Handler) Register(mux Mux) {
 // RegisterDocumented mounts the operations of docs/openapi.yml.
 func (h Handler) RegisterDocumented(mux Mux) {
 	gate := apicall.Roles(h.Validator.Middleware, roles)
-	apigen.RegisterEventController(mux, h, func(op apicall.Operation, next http.Handler) http.Handler {
-		return gate(op, withLength(next))
-	}, h.failed, wire)
-	// The streams go past withLength: they flush and take the connection over.
+	apigen.RegisterEventController(mux, h, gate, h.failed, wire)
 	apigen.RegisterEventStreamResource(mux, h, gate, h.failed, wire)
 }
 
-// wire is how callers know this service: an answer ends with its JSON.
-var wire = apicall.Options{NoNewline: true}
+// wire is how callers know this service: an answer ends with its JSON, and states its length,
+// so a client never takes a page that was cut off for a whole one (qits-3649).
+var wire = apicall.Options{NoNewline: true, ContentLength: true}
 
 var roles = map[apicall.Operation][]string{
 	apigen.OpListEvents:         rolesReadAll,
@@ -101,28 +99,6 @@ var roles = map[apicall.Operation][]string{
 	apigen.OpDeleteEvent:        rolesWrite,
 	apigen.OpStreamEvents:       rolesReadAll,
 	apigen.OpStreamEventsSocket: rolesReadAll,
-}
-
-// withLength sends every answer of next with its Content-Length, so a client never takes a
-// page that was cut off for a whole one (qits-3649). net/http states it for small ones only.
-// next writes its answer in one piece, as apicall does.
-func withLength(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(&measured{ResponseWriter: w}, r)
-	})
-}
-
-type measured struct {
-	http.ResponseWriter
-	status int
-}
-
-func (m *measured) WriteHeader(status int) { m.status = status }
-
-func (m *measured) Write(body []byte) (int, error) {
-	m.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	m.ResponseWriter.WriteHeader(m.status)
-	return m.ResponseWriter.Write(body)
 }
 
 func (h Handler) log() *slog.Logger {
