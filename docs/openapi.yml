@@ -1,4 +1,6 @@
-# Edit by hand. internal/contracts (TestOpenAPI, TestRoles) holds it to the code.
+# Edit by hand, then run openapigen (README.md): internal/apigen, the types and routes the
+# service is made of, is generated from it. Properties stand in the order they are sent,
+# and required says that a field is always there.
 ---
 openapi: 3.1.0
 components:
@@ -15,23 +17,26 @@ components:
         occurredAt:
           $ref: "#/components/schemas/Instant"
         payload:
-          type: string
+          type: [string, "null"]
         description:
-          type: string
+          type: [string, "null"]
         parentId:
-          type: string
+          type: [string, "null"]
         environment:
-          type: string
+          type: [string, "null"]
         publisher:
           type: string
           pattern: \S
     ErrorMessage:
       type: object
+      required: [message]
       properties:
         message:
           type: string
     EventDto:
       type: object
+      required: [id, name, occurredAt, payload, description, parentId, environment, createdAt,
+        updatedAt, publisher, originTraceId, onBehalfOf, sender]
       properties:
         id:
           type: string
@@ -40,28 +45,30 @@ components:
         occurredAt:
           $ref: "#/components/schemas/Instant"
         payload:
-          type: string
+          type: [string, "null"]
         description:
-          type: string
+          type: [string, "null"]
         parentId:
-          type: string
+          type: [string, "null"]
         environment:
-          type: string
+          type: [string, "null"]
         createdAt:
           $ref: "#/components/schemas/Instant"
         updatedAt:
           $ref: "#/components/schemas/Instant"
         publisher:
-          type: string
+          type: [string, "null"]
         originTraceId:
-          type: string
+          type: [string, "null"]
         onBehalfOf:
-          type: string
+          type: [string, "null"]
         sender:
-          type: string
+          type: [string, "null"]
     Instant:
       type: string
       format: date-time
+      # Written with 0, 3, 6 or 9 digits of the second, which Go's time.Time does not.
+      x-qits-raw: true
       examples:
       - 2022-03-10T16:15:50Z
     PublishEventRequest:
@@ -77,27 +84,29 @@ components:
         occurredAt:
           $ref: "#/components/schemas/Instant"
         payload:
-          type: string
+          type: [string, "null"]
         description:
-          type: string
+          type: [string, "null"]
         parentId:
-          type: string
+          type: [string, "null"]
         environment:
-          type: string
+          type: [string, "null"]
         publisher:
           type: string
           pattern: \S
         originTraceId:
-          type: string
+          type: [string, "null"]
         onBehalfOf:
-          type: string
+          type: [string, "null"]
     Response:
       type: object
+      required: [event]
       properties:
         event:
           $ref: "#/components/schemas/EventDto"
     Response1:
       type: object
+      required: [names]
       properties:
         names:
           type: array
@@ -105,25 +114,29 @@ components:
             type: string
     Response2:
       type: object
+      required: [events, nextCursor]
       properties:
         events:
           type: array
           items:
             $ref: "#/components/schemas/EventDto"
         nextCursor:
-          type: string
+          type: [string, "null"]
     Response3:
       type: object
+      required: [event]
       properties:
         event:
           $ref: "#/components/schemas/EventDto"
     Response4:
       type: object
+      required: [success]
       properties:
         success:
           type: boolean
     Response5:
       type: object
+      required: [event]
       properties:
         event:
           $ref: "#/components/schemas/EventDto"
@@ -224,6 +237,10 @@ paths:
           description: Not Allowed
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
       summary: Create
       tags:
       - Event Controller
@@ -295,8 +312,16 @@ paths:
           description: Not Authorized
         "403":
           description: "Not Allowed, also for an event with this id that another caller sent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
         "400":
           description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
       summary: Publish
       tags:
       - Event Controller
@@ -397,6 +422,7 @@ paths:
         \ event whose id: field is the event id and whose data is the EventCreated\
         \ envelope. Live only: no replay, no offset, no catch-up."
       operationId: streamEvents
+      x-qits-raw: Server-Sent Events, which do not end
       parameters:
       - name: names
         in: query
@@ -431,6 +457,7 @@ paths:
       description: "The client sends {\"subscribe\": [names]} and gets each newly created\
         \ event of these names. Live only: no replay, no offset, no catch-up."
       operationId: streamEventsSocket
+      x-qits-raw: a WebSocket
       responses:
         "101":
           description: The socket is open.

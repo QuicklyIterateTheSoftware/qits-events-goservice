@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,9 +13,11 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-events-goservice/docs"
+	"qits.wohlben.eu/qits-events-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-events-goservice/internal/config"
 	"qits.wohlben.eu/qits-events-goservice/internal/events"
 	"qits.wohlben.eu/qits-events-goservice/internal/stream"
+	"qits.wohlben.eu/qits-integrations-golib/apicall"
 	"qits.wohlben.eu/qits-integrations-golib/apidocs"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/health"
@@ -64,8 +67,6 @@ func New(h Handler) http.Handler {
 // Register mounts every API, stream, health and OpenAPI route onto mux.
 func (h Handler) Register(mux Mux) {
 	h.RegisterDocumented(mux)
-	// WebSocket lives outside docs/openapi.yml, matching EventStreamSocket.java.
-	mux.Handle("GET /events/stream", h.roles(rolesReadAll...)(http.HandlerFunc(h.Hub.ServeWebSocket)))
 
 	q := http.NewServeMux()
 	if h.Probes != nil {
@@ -78,20 +79,50 @@ func (h Handler) Register(mux Mux) {
 	mux.Handle("/events/q/", http.StripPrefix("/events", q))
 }
 
-// RegisterDocumented mounts only the routes declared in docs/openapi.yml,
-// for contracts.CheckOpenAPI.
+// RegisterDocumented mounts the operations of docs/openapi.yml.
 func (h Handler) RegisterDocumented(mux Mux) {
-	mux.Handle("GET /events/api/events", h.roles(rolesReadAll...)(http.HandlerFunc(h.list)))
-	mux.Handle("GET /events/api/events/names", h.roles(rolesRead...)(http.HandlerFunc(h.names)))
-	mux.Handle("GET /events/api/events/{id}", h.roles(rolesRead...)(http.HandlerFunc(h.get)))
-	mux.Handle("POST /events/api/events", h.roles(rolesWrite...)(http.HandlerFunc(h.create)))
-	mux.Handle("PUT /events/api/events/{id}", h.roles(rolesPublish...)(http.HandlerFunc(h.publish)))
-	mux.Handle("DELETE /events/api/events/{id}", h.roles(rolesWrite...)(http.HandlerFunc(h.delete)))
-	mux.Handle("GET /events/api/stream", h.roles(rolesReadAll...)(http.HandlerFunc(h.Hub.ServeSSE)))
+	gate := apicall.Roles(h.Validator.Middleware, roles)
+	apigen.RegisterEventController(mux, h, func(op apicall.Operation, next http.Handler) http.Handler {
+		return gate(op, withLength(next))
+	}, h.failed, wire)
+	// The streams go past withLength: they flush and take the connection over.
+	apigen.RegisterEventStreamResource(mux, h, gate, h.failed, wire)
 }
 
-func (h Handler) roles(allowed ...string) func(http.Handler) http.Handler {
-	return h.Validator.Middleware(allowed...)
+// wire is how callers know this service: an answer ends with its JSON.
+var wire = apicall.Options{NoNewline: true}
+
+var roles = map[apicall.Operation][]string{
+	apigen.OpListEvents:         rolesReadAll,
+	apigen.OpListEventNames:     rolesRead,
+	apigen.OpGetEvent:           rolesRead,
+	apigen.OpCreateEvent:        rolesWrite,
+	apigen.OpPublishEvent:       rolesPublish,
+	apigen.OpDeleteEvent:        rolesWrite,
+	apigen.OpStreamEvents:       rolesReadAll,
+	apigen.OpStreamEventsSocket: rolesReadAll,
+}
+
+// withLength sends every answer of next with its Content-Length, so a client never takes a
+// page that was cut off for a whole one (qits-3649). net/http states it for small ones only.
+// next writes its answer in one piece, as apicall does.
+func withLength(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(&measured{ResponseWriter: w}, r)
+	})
+}
+
+type measured struct {
+	http.ResponseWriter
+	status int
+}
+
+func (m *measured) WriteHeader(status int) { m.status = status }
+
+func (m *measured) Write(body []byte) (int, error) {
+	m.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	m.ResponseWriter.WriteHeader(m.status)
+	return m.ResponseWriter.Write(body)
 }
 
 func (h Handler) log() *slog.Logger {
@@ -101,114 +132,66 @@ func (h Handler) log() *slog.Logger {
 	return slog.Default()
 }
 
-type listResponse struct {
-	Events     []events.DTO `json:"events"`
-	NextCursor *string      `json:"nextCursor"`
-}
-
-func (h Handler) list(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	if parentID := q.Get("parentId"); strings.TrimSpace(parentID) != "" {
-		children, err := h.Service.ListChildrenOf(r.Context(), parentID)
+// ListEvents is one page of the log, or the effects of one event.
+func (h Handler) ListEvents(ctx context.Context, call apigen.ListEventsCall) (none apigen.ListEventsAnswer, _ error) {
+	if parentID := call.ParentID(); strings.TrimSpace(parentID) != "" {
+		children, err := h.Service.ListChildrenOf(ctx, parentID)
 		if err != nil {
-			h.writeError(w, r, "listChildrenOf", err)
-			return
+			return none, err
 		}
-		h.writePage(w, listResponse{Events: toDTOs(children), NextCursor: nil})
-		return
+		return apigen.ListEvents200(apigen.Response2{Events: toDTOs(children)}), nil
 	}
-
-	parsed, err := events.ParseQuery(
-		q.Get("name"),
-		q.Get("since"),
-		q.Get("q"),
-		q.Get("cursor"),
-		q.Get("limit"),
-		q["attr"],
-		q.Get("order"),
-		q.Get("environment"),
-	)
-	if err != nil {
-		h.writeError(w, r, "listEvents", err)
-		return
+	parsed, err := events.ParseQuery(call.Name(), call.Since(), call.Q(), call.Cursor(), call.Limit(), call.Attr(), call.Order(), call.Environment())
+	var page events.Page
+	if err == nil {
+		page, err = h.Service.List(ctx, parsed)
 	}
-	page, err := h.Service.List(r.Context(), parsed)
+	if m, ok := refused(err, http.StatusBadRequest); ok {
+		return apigen.ListEvents400(m), nil
+	}
 	if err != nil {
-		h.writeError(w, r, "listEvents", err)
-		return
+		return none, err
 	}
 	var next *string
 	if page.NextCursor != nil {
 		s := page.NextCursor.Format()
 		next = &s
 	}
-	h.writePage(w, listResponse{Events: toDTOs(page.Events), NextCursor: next})
+	return apigen.ListEvents200(apigen.Response2{Events: toDTOs(page.Events), NextCursor: next}), nil
 }
 
-// writePage serializes the entire list response before writing headers and sets
-// Content-Length explicitly so clients never receive a truncated 200 (qits-3649).
-func (h Handler) writePage(w http.ResponseWriter, resp listResponse) {
-	body, err := json.Marshal(resp)
+// ListEventNames is the name of every event in the log.
+func (h Handler) ListEventNames(ctx context.Context, _ apigen.ListEventNamesCall) (none apigen.ListEventNamesAnswer, _ error) {
+	names, err := h.Service.Names(ctx)
 	if err != nil {
-		h.log().Error("could not serialize event page", "error", err)
-		writeMessage(w, http.StatusInternalServerError, "the event page could not be serialized")
-		return
+		return none, err
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	return apigen.ListEventNames200(apigen.Response1{Names: names}), nil
 }
 
-func (h Handler) names(w http.ResponseWriter, r *http.Request) {
-	names, err := h.Service.Names(r.Context())
+// GetEvent is one event.
+func (h Handler) GetEvent(ctx context.Context, call apigen.GetEventCall) (none apigen.GetEventAnswer, _ error) {
+	ev, err := h.Service.Get(ctx, call.ID())
+	if m, ok := refused(err, http.StatusNotFound); ok {
+		return apigen.GetEvent404(m), nil
+	}
 	if err != nil {
-		h.writeError(w, r, "listEventNames", err)
-		return
+		return none, err
 	}
-	writeJSON(w, http.StatusOK, struct {
-		Names []string `json:"names"`
-	}{Names: names})
+	return apigen.GetEvent200(apigen.Response3{Event: ev.ToDTO()}), nil
 }
 
-func (h Handler) get(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	ev, err := h.Service.Get(r.Context(), id)
+// CreateEvent records an event by hand.
+func (h Handler) CreateEvent(ctx context.Context, call apigen.CreateEventCall) (none apigen.CreateEventAnswer, _ error) {
+	body, err := call.Body(config.DefaultMaxBodyBytes)
 	if err != nil {
-		h.writeError(w, r, "getEvent", err)
-		return
+		return apigen.CreateEvent400(unreadable(err)), nil
 	}
-	writeJSON(w, http.StatusOK, struct {
-		Event events.DTO `json:"event"`
-	}{Event: ev.ToDTO()})
-}
-
-type createBody struct {
-	Name        string  `json:"name"`
-	OccurredAt  *string `json:"occurredAt"`
-	Payload     *string `json:"payload"`
-	Description *string `json:"description"`
-	ParentID    *string `json:"parentId"`
-	Environment *string `json:"environment"`
-	Publisher   string  `json:"publisher"`
-}
-
-func (h Handler) create(w http.ResponseWriter, r *http.Request) {
-	var body createBody
-	if err := decodeJSON(r, &body); err != nil {
-		writeMessage(w, http.StatusBadRequest, err.Error())
-		return
+	occurredAt, err := instantOf(body.OccurredAt)
+	if m, ok := refused(err, http.StatusBadRequest); ok {
+		return apigen.CreateEvent400(m), nil
 	}
-	var occurredAt *time.Time
-	if body.OccurredAt != nil && strings.TrimSpace(*body.OccurredAt) != "" {
-		t, err := events.ParseInstant(*body.OccurredAt)
-		if err != nil {
-			writeMessage(w, http.StatusBadRequest, "occurredAt must be an ISO-8601 instant")
-			return
-		}
-		occurredAt = &t
-	}
-	ev, err := h.Service.Create(r.Context(), events.CreateInput{
+	ev, err := h.Service.Create(ctx, events.CreateInput{
 		Name:        body.Name,
 		OccurredAt:  occurredAt,
 		Payload:     body.Payload,
@@ -216,47 +199,29 @@ func (h Handler) create(w http.ResponseWriter, r *http.Request) {
 		ParentID:    body.ParentID,
 		Environment: body.Environment,
 		Publisher:   body.Publisher,
-		Sender:      callerSubject(r),
+		Sender:      callerSubject(ctx),
 	})
+	if m, ok := refused(err, http.StatusBadRequest); ok {
+		return apigen.CreateEvent400(m), nil
+	}
 	if err != nil {
-		h.writeError(w, r, "createEvent", err)
-		return
+		return none, err
 	}
-	writeJSON(w, http.StatusOK, struct {
-		Event events.DTO `json:"event"`
-	}{Event: ev.ToDTO()})
+	return apigen.CreateEvent200(apigen.Response5{Event: ev.ToDTO()}), nil
 }
 
-type publishBody struct {
-	Name          string  `json:"name"`
-	OccurredAt    *string `json:"occurredAt"`
-	Payload       *string `json:"payload"`
-	Description   *string `json:"description"`
-	ParentID      *string `json:"parentId"`
-	Environment   *string `json:"environment"`
-	Publisher     string  `json:"publisher"`
-	OriginTraceID *string `json:"originTraceId"`
-	OnBehalfOf    *string `json:"onBehalfOf"`
-}
-
-func (h Handler) publish(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	var body publishBody
-	if err := decodeJSON(r, &body); err != nil {
-		writeMessage(w, http.StatusBadRequest, err.Error())
-		return
+// PublishEvent records a service's event, once however often it is sent.
+func (h Handler) PublishEvent(ctx context.Context, call apigen.PublishEventCall) (none apigen.PublishEventAnswer, _ error) {
+	body, err := call.Body(config.DefaultMaxBodyBytes)
+	if err != nil {
+		return apigen.PublishEvent400(unreadable(err)), nil
 	}
-	var occurredAt *time.Time
-	if body.OccurredAt != nil && strings.TrimSpace(*body.OccurredAt) != "" {
-		t, err := events.ParseInstant(*body.OccurredAt)
-		if err != nil {
-			writeMessage(w, http.StatusBadRequest, "occurredAt must be an ISO-8601 instant")
-			return
-		}
-		occurredAt = &t
+	occurredAt, err := instantOf(body.OccurredAt)
+	if m, ok := refused(err, http.StatusBadRequest); ok {
+		return apigen.PublishEvent400(m), nil
 	}
-	res, err := h.Service.Publish(r.Context(), events.PublishInput{
-		ID:            id,
+	res, err := h.Service.Publish(ctx, events.PublishInput{
+		ID:            call.ID(),
 		Name:          body.Name,
 		OccurredAt:    occurredAt,
 		Payload:       body.Payload,
@@ -266,84 +231,110 @@ func (h Handler) publish(w http.ResponseWriter, r *http.Request) {
 		Publisher:     body.Publisher,
 		OriginTraceID: body.OriginTraceID,
 		OnBehalfOf:    body.OnBehalfOf,
-		Sender:        callerSubject(r),
+		Sender:        callerSubject(ctx),
 	})
+	if m, ok := refused(err, http.StatusBadRequest); ok {
+		return apigen.PublishEvent400(m), nil
+	}
+	if m, ok := refused(err, http.StatusForbidden); ok {
+		return apigen.PublishEvent403(m), nil
+	}
 	if err != nil {
-		h.writeError(w, r, "publishEvent", err)
-		return
+		return none, err
 	}
-	status := http.StatusOK
+	answer := apigen.Response{Event: res.Event.ToDTO()}
 	if res.Outcome == events.OutcomeCreated {
-		status = http.StatusCreated
+		return apigen.PublishEvent201(answer), nil
 	}
-	writeJSON(w, status, struct {
-		Event events.DTO `json:"event"`
-	}{Event: res.Event.ToDTO()})
+	return apigen.PublishEvent200(answer), nil
 }
 
-func (h Handler) delete(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if err := h.Service.Delete(r.Context(), id); err != nil {
-		h.writeError(w, r, "deleteEvent", err)
-		return
+// DeleteEvent removes one event.
+func (h Handler) DeleteEvent(ctx context.Context, call apigen.DeleteEventCall) (none apigen.DeleteEventAnswer, _ error) {
+	err := h.Service.Delete(ctx, call.ID())
+	if m, ok := refused(err, http.StatusNotFound); ok {
+		return apigen.DeleteEvent404(m), nil
 	}
-	writeJSON(w, http.StatusOK, struct {
-		Success bool `json:"success"`
-	}{Success: true})
+	if err != nil {
+		return none, err
+	}
+	return apigen.DeleteEvent200(apigen.Response4{Success: true}), nil
 }
 
-func callerSubject(r *http.Request) string {
-	if c := auth.ClaimsFrom(r.Context()); c != nil {
+// StreamEvents is raw: Server-Sent Events.
+func (h Handler) StreamEvents(w http.ResponseWriter, r *http.Request) { h.Hub.ServeSSE(w, r) }
+
+// StreamEventsSocket is raw: a WebSocket.
+func (h Handler) StreamEventsSocket(w http.ResponseWriter, r *http.Request) {
+	h.Hub.ServeWebSocket(w, r)
+}
+
+func callerSubject(ctx context.Context) string {
+	if c := auth.ClaimsFrom(ctx); c != nil {
 		return c.Subject
 	}
 	return ""
 }
 
-func toDTOs(evs []events.Event) []events.DTO {
-	out := make([]events.DTO, len(evs))
+func toDTOs(evs []events.Event) []apigen.EventDto {
+	out := make([]apigen.EventDto, len(evs))
 	for i, e := range evs {
 		out[i] = e.ToDTO()
 	}
 	return out
 }
 
-func decodeJSON(r *http.Request, dst any) error {
-	raw, err := io.ReadAll(io.LimitReader(r.Body, config.DefaultMaxBodyBytes+1))
-	if err != nil {
-		return errors.New("could not read request body")
+const notJSON = "invalid JSON request body"
+
+// unreadable says why a body could not be read.
+func unreadable(err error) apigen.ErrorMessage {
+	switch {
+	case errors.Is(err, io.EOF):
+		return apigen.ErrorMessage{Message: "request body is required"}
+	case errors.As(err, new(*http.MaxBytesError)):
+		return apigen.ErrorMessage{Message: "request body too large"}
+	case errors.As(err, new(*json.SyntaxError)), errors.As(err, new(*json.UnmarshalTypeError)):
+		return apigen.ErrorMessage{Message: notJSON}
 	}
-	if int64(len(raw)) > config.DefaultMaxBodyBytes {
-		return errors.New("request body too large")
-	}
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		return errors.New("request body is required")
-	}
-	if err := json.Unmarshal(raw, dst); err != nil {
-		return errors.New("invalid JSON request body")
-	}
-	return nil
+	return apigen.ErrorMessage{Message: "could not read request body"}
 }
 
-func (h Handler) writeError(w http.ResponseWriter, r *http.Request, op string, err error) {
-	var dom *events.Error
-	if errors.As(err, &dom) {
-		msg := dom.Message
-		if strings.TrimSpace(msg) == "" {
-			msg = http.StatusText(dom.Status)
-		}
-		writeMessage(w, dom.Status, msg)
-		return
+// instantOf is the time a body gives, nil for none and for a blank one.
+func instantOf(raw apigen.Instant) (*time.Time, error) {
+	var text string
+	if len(raw) > 0 && json.Unmarshal(raw, &text) != nil {
+		return nil, events.BadRequest(notJSON)
 	}
+	if strings.TrimSpace(text) == "" {
+		return nil, nil
+	}
+	t, err := events.ParseInstant(text)
+	if err != nil {
+		return nil, events.BadRequest("occurredAt must be an ISO-8601 instant")
+	}
+	return &t, nil
+}
+
+// refused is what a domain refusal of the status says; false for any other error.
+func refused(err error, status int) (apigen.ErrorMessage, bool) {
+	var dom *events.Error
+	if !errors.As(err, &dom) || dom.Status != status {
+		return apigen.ErrorMessage{}, false
+	}
+	if strings.TrimSpace(dom.Message) == "" {
+		return apigen.ErrorMessage{Message: http.StatusText(dom.Status)}, true
+	}
+	return apigen.ErrorMessage{Message: dom.Message}, true
+}
+
+// failed is the body of a 500.
+func (h Handler) failed(r *http.Request, err error) any {
 	level := slog.LevelError
 	if httpx.CallerGone(r, err) {
 		level = slog.LevelDebug // the caller left; nothing is wrong here (qits-4800)
 	}
-	h.log().Log(r.Context(), level, "request failed", "operation", op, "error", err)
-	writeMessage(w, http.StatusInternalServerError, "Internal Server Error")
-}
-
-func writeMessage(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"message": msg})
+	h.log().Log(r.Context(), level, "request failed", "operation", r.Pattern, "error", err)
+	return apigen.ErrorMessage{Message: "Internal Server Error"}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

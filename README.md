@@ -27,6 +27,7 @@ During the short migration window (~15-30 minutes after cutover), `QITS_EVENTS_J
 
 ```bash
 sqlc generate
+go run qits.wohlben.eu/qits-integrations-golib/openapigen generate   # after a change in docs/openapi.yml
 go vet ./...
 CGO_LDFLAGS=-L$HOME/.cache/pact-ffi LD_LIBRARY_PATH=$HOME/.cache/pact-ffi go test ./...
 ```

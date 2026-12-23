@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"qits.wohlben.eu/qits-events-goservice/internal/apigen"
 )
 
 const (
@@ -81,41 +83,28 @@ type Event struct {
 	UpdatedAt     time.Time
 }
 
-// DTO is the wire JSON representation of Event (matching Java's EventDto, with
-// every key always emitted and null when absent).
-type DTO struct {
-	ID            string  `json:"id"`
-	Name          string  `json:"name"`
-	OccurredAt    string  `json:"occurredAt"`
-	Payload       *string `json:"payload"`
-	Description   *string `json:"description"`
-	ParentID      *string `json:"parentId"`
-	Environment   *string `json:"environment"`
-	CreatedAt     string  `json:"createdAt"`
-	UpdatedAt     string  `json:"updatedAt"`
-	Publisher     *string `json:"publisher"`
-	OriginTraceID *string `json:"originTraceId"`
-	OnBehalfOf    *string `json:"onBehalfOf"`
-	Sender        *string `json:"sender"`
-}
-
-// ToDTO converts an Event into its JSON wire shape.
-func (e Event) ToDTO() DTO {
-	return DTO{
+// ToDTO is the event as docs/openapi.yml has it.
+func (e Event) ToDTO() apigen.EventDto {
+	return apigen.EventDto{
 		ID:            e.ID,
 		Name:          e.Name,
-		OccurredAt:    FormatInstant(e.OccurredAt),
+		OccurredAt:    instant(e.OccurredAt),
 		Payload:       e.Payload,
 		Description:   e.Description,
 		ParentID:      e.ParentID,
 		Environment:   e.Environment,
-		CreatedAt:     FormatInstant(e.CreatedAt),
-		UpdatedAt:     FormatInstant(e.UpdatedAt),
+		CreatedAt:     instant(e.CreatedAt),
+		UpdatedAt:     instant(e.UpdatedAt),
 		Publisher:     e.Publisher,
 		OriginTraceID: e.OriginTraceID,
 		OnBehalfOf:    e.OnBehalfOf,
 		Sender:        e.Sender,
 	}
+}
+
+// instant is t in the JSON of an answer.
+func instant(t time.Time) apigen.Instant {
+	return apigen.Instant(`"` + FormatInstant(t) + `"`)
 }
 
 // Created is the live stream frame pushed on /events/stream and
