@@ -8,7 +8,7 @@ Serves the exact `/events` wire contract of `qits-events-service`:
 
 | Route | Purpose |
 | --- | --- |
-| `GET /events/api/events` | Budgeted paged reads (`order=desc|asc|stored`, `limit` ≤ 500, 1 MiB byte budget, `cursor`, `name`, `since`, `q`, `attr`, `environment`, `ProjectChanged` slug widening) and `?parentId=` child walks. Whole-page serialized with `Content-Length`. |
+| `GET /events/api/events` | Budgeted paged reads (`order=desc|asc|stored`, `limit` ≤ 500, 1 MiB byte budget, `cursor`, `name`, `since`, `q`, `attr`, `environment`, project filter below) and `?parentId=` child walks. Whole-page serialized with `Content-Length`. |
 | `GET /events/api/events/names` | Distinct event names, sorted alphabetically. |
 | `GET /events/api/events/{id}` | Read one event by id. |
 | `POST /events/api/events` | Manual event creation (UUIDv7 id, `sender` stamped from caller `sub`). |
@@ -18,6 +18,14 @@ Serves the exact `/events` wire contract of `qits-events-service`:
 | `GET /events/api/stream` | Live Server-Sent Events fan-out (`?names=A,B` / `*`, `: open`, 20s `: keepalive`, `id:` + `data:`). |
 | `GET /events/q/health/*` | Liveness, readiness and started probes. |
 | `GET /events/q/openapi` | Embedded OpenAPI document (`docs/openapi.yml`). |
+
+## Events of a project
+
+`attr=projectid=<slug or id>` finds the events of a project whichever way they name it and it was asked for:
+`"projectId"` with its id or a slug, or `"projectSlug"` with a slug (`qits-5439`). Id and slugs come from the
+stored `ProjectCreated` and `ProjectChanged` events, so those two must keep both `projectId` and `slug`. A
+value they do not know is looked for as it is under both keys. A slug used again after its project was
+deleted stands for both projects. Every other `attr` key, `projectslug` too, matches only its own literal key.
 
 ## Short cutover read-merge (`QITS_EVENTS_JAVA_ORIGIN`)
 

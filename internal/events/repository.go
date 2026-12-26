@@ -127,25 +127,13 @@ func (r *Repository) DistinctNames(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
-// ProjectChangedPayloadsMatching returns up to MaxLimit ProjectChanged payloads
-// matching any of patterns (newest first).
-func (r *Repository) ProjectChangedPayloadsMatching(ctx context.Context, patterns []string) ([]string, error) {
-	if len(patterns) == 0 {
-		return nil, nil
-	}
-	var conds []string
-	args := make([]any, 0, len(patterns)+1)
-	for i, p := range patterns {
-		args = append(args, p)
-		conds = append(conds, fmt.Sprintf("lower(payload) like $%d escape '!'", i+1))
-	}
-	args = append(args, MaxLimit)
-	sql := fmt.Sprintf(
-		"select payload from event where name = 'ProjectChanged' and payload is not null and (%s) order by occurred_at desc, id desc limit $%d",
-		strings.Join(conds, " or "),
-		len(args),
-	)
-	rows, err := r.pool.Query(ctx, sql, args...)
+// ProjectPayloadsMatching returns up to MaxLimit payloads of ProjectCreated and
+// ProjectChanged, which name a project's id and slug, matching any of patterns
+// (newest first).
+func (r *Repository) ProjectPayloadsMatching(ctx context.Context, patterns []string) ([]string, error) {
+	const sql = `select payload from event where name in ('ProjectCreated', 'ProjectChanged')
+		and lower(payload) like any($1::text[]) order by occurred_at desc, id desc limit $2`
+	rows, err := r.pool.Query(ctx, sql, patterns, MaxLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -185,25 +173,25 @@ func (r *Repository) listPage(ctx context.Context, query Query, maxBytes int64, 
 		clauses = append(clauses, "occurred_at >= "+addArg(ts(*query.Since)))
 	}
 	if query.Search != "" {
-		clauses = append(clauses, "lower(payload) like "+addArg(query.Search)+" escape '!'")
+		clauses = append(clauses, "lower(payload) like "+addArg(query.Search))
 	}
 	if query.Environment != "" {
 		clauses = append(clauses, "environment = "+addArg(query.Environment))
 	}
 	for _, filter := range query.AttrFilters {
 		patterns := filter.Patterns()
-		if len(patterns) == 0 {
+		for i, p := range patterns {
+			patterns[i] = addArg(p)
+		}
+		if len(patterns) == 1 {
+			clauses = append(clauses, "lower(payload) like "+patterns[0])
 			continue
 		}
-		alts := make([]string, len(patterns))
-		for i, p := range patterns {
-			alts[i] = "lower(payload) like " + addArg(p) + " escape '!'"
-		}
-		if len(alts) == 1 {
-			clauses = append(clauses, alts[0])
-		} else {
-			clauses = append(clauses, "("+strings.Join(alts, " or ")+")")
-		}
+		// One LIKE ANY and not a LIKE for each pattern: lower() costs as much
+		// as a comparison, and this calls it once a row. The array is written
+		// out, as the planner takes an array parameter for ten patterns and
+		// then reads the whole log in time order for a query that finds little.
+		clauses = append(clauses, "lower(payload) like any(array["+strings.Join(patterns, ", ")+"])")
 	}
 
 	stored := query.Order == OrderStored

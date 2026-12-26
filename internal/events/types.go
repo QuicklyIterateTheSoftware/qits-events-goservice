@@ -244,6 +244,9 @@ func ParseStoredCursor(raw string) (*Cursor, error) {
 type AttrFilter struct {
 	Key    string
 	Values []string
+	// Slugs are the values to find under "projectSlug" as well. Only the
+	// widened filter projectid has them (qits-5439).
+	Slugs []string
 }
 
 func (f AttrFilter) IsKey(k string) bool {
@@ -276,35 +279,37 @@ func (f AttrFilter) OrAnyOf(names []string) AttrFilter {
 	return AttrFilter{Key: f.Key, Values: out}
 }
 
-// Patterns builds distinct SQL lower(payload) LIKE patterns with '!' escape.
+// Patterns builds distinct SQL lower(payload) LIKE patterns.
 func (f AttrFilter) Patterns() []string {
-	ek := EscapeForLike(f.Key)
-	seen := make(map[string]struct{}, len(f.Values))
-	out := make([]string, 0, len(f.Values))
-	for _, v := range f.Values {
-		p := `%"` + ek + `":"` + EscapeForLike(v) + `"%`
-		if _, ok := seen[p]; !ok {
-			seen[p] = struct{}{}
-			out = append(out, p)
+	seen := make(map[string]struct{}, len(f.Values)+len(f.Slugs))
+	out := make([]string, 0, len(f.Values)+len(f.Slugs))
+	add := func(key string, values []string) {
+		for _, v := range values {
+			p := `%"` + EscapeForLike(key) + `":"` + EscapeForLike(v) + `"%`
+			if _, ok := seen[p]; !ok {
+				seen[p] = struct{}{}
+				out = append(out, p)
+			}
 		}
 	}
+	add(f.Key, f.Values)
+	add("projectSlug", f.Slugs)
 	return out
 }
 
-// EscapeForLike lower-cases raw and escapes !, %, _ for SQL LIKE ... ESCAPE '!'.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// EscapeForLike lower-cases raw and escapes it for SQL LIKE with its default
+// escape character, the backslash: LIKE ANY takes no ESCAPE clause.
 func EscapeForLike(raw string) string {
-	s := strings.ToLower(raw)
-	s = strings.ReplaceAll(s, "!", "!!")
-	s = strings.ReplaceAll(s, "%", "!%")
-	s = strings.ReplaceAll(s, "_", "!_")
-	return s
+	return likeEscaper.Replace(strings.ToLower(raw))
 }
 
 // Query is a parsed GET /events/api/events reading of the log.
 type Query struct {
 	Names       []string
 	Since       *time.Time
-	Search      string // already wrapped in %...% with ! escaping, or ""
+	Search      string // already wrapped in %...% and escaped, or ""
 	RawSearch   string
 	AttrFilters []AttrFilter
 	Environment string

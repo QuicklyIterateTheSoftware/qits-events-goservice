@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -452,85 +453,63 @@ func makePage(evs []Event, more, stored bool) Page {
 	return Page{Events: evs, NextCursor: &Cursor{At: at, ID: last.ID, Resolved: true}}
 }
 
-// widenProjectNames mirrors ProjectNames.java (qits-2947): widens any
-// ?attr=projectid=<v> filter to every UUID and slug seen in ProjectChanged.
+// widenProjectNames mirrors ProjectNames.java (qits-2947): it widens every
+// ?attr=projectid=<v> filter to the UUIDs and slugs that ProjectCreated and
+// ProjectChanged say are the same project, and to events that name it by
+// "projectSlug" (qits-5439).
 func (s *Service) widenProjectNames(ctx context.Context, query Query) (Query, error) {
-	hasProject := false
-	for _, f := range query.AttrFilters {
-		if f.IsKey("projectid") {
-			hasProject = true
-			break
-		}
-	}
-	if !hasProject {
-		return query, nil
-	}
-	widened := make([]AttrFilter, len(query.AttrFilters))
-	for i, f := range query.AttrFilters {
+	widened := slices.Clone(query.AttrFilters)
+	for i, f := range widened {
 		if !f.IsKey("projectid") {
-			widened[i] = f
 			continue
 		}
-		names, err := s.projectNamesOf(ctx, f.Value())
+		projectIDs, slugs, err := s.projectNamesOf(ctx, f.Value())
 		if err != nil {
 			return Query{}, err
 		}
-		widened[i] = f.OrAnyOf(names)
+		f = f.OrAnyOf(projectIDs).OrAnyOf(slugs)
+		for _, v := range f.Values {
+			// No projectSlug holds an id, and each pattern costs time.
+			if !slices.Contains(projectIDs, strings.ToLower(v)) {
+				f.Slugs = append(f.Slugs, v)
+			}
+		}
+		widened[i] = f
 	}
 	query.AttrFilters = widened
 	return query, nil
 }
 
-func (s *Service) projectNamesOf(ctx context.Context, value string) ([]string, error) {
+// projectNamesOf returns the ids of the projects that value names, by id or by
+// slug, and every slug they have had. Both are empty for an unknown value.
+func (s *Service) projectNamesOf(ctx context.Context, value string) (projectIDs, slugs []string, err error) {
 	wanted := strings.ToLower(value)
 	p1 := AttrFilter{Key: "projectId", Values: []string{wanted}}.Patterns()[0]
 	p2 := AttrFilter{Key: "slug", Values: []string{wanted}}.Patterns()[0]
-	payloads, err := s.repo.ProjectChangedPayloadsMatching(ctx, []string{p1, p2})
+	payloads, err := s.repo.ProjectPayloadsMatching(ctx, []string{p1, p2})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	idSet := map[string]struct{}{}
-	var idsList []string
 	for _, p := range payloads {
 		id := firstMatch(projectIDRe, p)
-		sl := firstMatch(slugRe, p)
-		if id != "" && (wanted == id || wanted == sl) {
-			if _, ok := idSet[id]; !ok {
-				idSet[id] = struct{}{}
-				idsList = append(idsList, id)
-			}
+		if id != "" && (wanted == id || wanted == firstMatch(slugRe, p)) && !slices.Contains(projectIDs, id) {
+			projectIDs = append(projectIDs, id)
 		}
 	}
-	if len(idsList) == 0 {
-		return nil, nil
+	if len(projectIDs) == 0 {
+		return nil, nil, nil
 	}
-	byID := make([]string, len(idsList))
-	for i, id := range idsList {
-		byID[i] = AttrFilter{Key: "projectId", Values: []string{id}}.Patterns()[0]
-	}
-	allPayloads, err := s.repo.ProjectChangedPayloadsMatching(ctx, byID)
+	payloads, err = s.repo.ProjectPayloadsMatching(ctx, AttrFilter{Key: "projectId", Values: projectIDs}.Patterns())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	nameSet := map[string]struct{}{}
-	var names []string
-	for _, id := range idsList {
-		nameSet[id] = struct{}{}
-		names = append(names, id)
-	}
-	for _, p := range allPayloads {
-		id := firstMatch(projectIDRe, p)
-		sl := firstMatch(slugRe, p)
-		if id != "" && sl != "" {
-			if _, ok := idSet[id]; ok {
-				if _, dup := nameSet[sl]; !dup {
-					nameSet[sl] = struct{}{}
-					names = append(names, sl)
-				}
-			}
+	for _, p := range payloads {
+		slug := firstMatch(slugRe, p)
+		if slug != "" && slices.Contains(projectIDs, firstMatch(projectIDRe, p)) && !slices.Contains(slugs, slug) {
+			slugs = append(slugs, slug)
 		}
 	}
-	return names, nil
+	return projectIDs, slugs, nil
 }
 
 func firstMatch(re *regexp.Regexp, payload string) string {
