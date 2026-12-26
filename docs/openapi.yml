@@ -27,6 +27,13 @@ components:
         publisher:
           type: string
           pattern: \S
+        keep:
+          description: "How long the event is kept after it was stored: `forever`, or whole
+            days from 8d to 36500d. Every event of a name should say the same. The first
+            stored value stays when the event is published again. Without it the settings of
+            qits-events decide."
+          type: [string, "null"]
+          pattern: ^(forever|[1-9][0-9]*d)$
     ErrorMessage:
       type: object
       required: [message]
@@ -36,7 +43,7 @@ components:
     EventDto:
       type: object
       required: [id, name, occurredAt, payload, description, parentId, environment, createdAt,
-        updatedAt, publisher, originTraceId, onBehalfOf, sender]
+        updatedAt, publisher, originTraceId, onBehalfOf, sender, keep]
       properties:
         id:
           type: string
@@ -63,6 +70,10 @@ components:
         onBehalfOf:
           type: [string, "null"]
         sender:
+          type: [string, "null"]
+        keep:
+          description: "How long the event is kept after createdAt, as its publisher declared
+            it: `forever`, or whole days such as `10d`. Null when it declared nothing."
           type: [string, "null"]
     Instant:
       type: string
@@ -98,6 +109,13 @@ components:
           type: [string, "null"]
         onBehalfOf:
           type: [string, "null"]
+        keep:
+          description: "How long the event is kept after it was stored: `forever`, or whole
+            days from 8d to 36500d. Every event of a name should say the same. The first
+            stored value stays when the event is published again. Without it the settings of
+            qits-events decide."
+          type: [string, "null"]
+          pattern: ^(forever|[1-9][0-9]*d)$
     Response:
       type: object
       required: [event]

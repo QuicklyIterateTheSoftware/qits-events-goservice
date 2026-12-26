@@ -2,14 +2,21 @@
 // to the disk (qits-5384).
 //
 // Each run takes a session-level advisory lock on one pooled connection, so
-// that during a start-first overlap only one instance purges. It then deletes,
-// in small batches, every event stored before its class's cutoff: the default
-// class is every name neither kept nor overridden, and each override is a class
-// of its own name. Kept names are never deleted. After a run that deleted rows
-// it runs a plain VACUUM (ANALYZE) on event, and at most once a day, after a run
-// that deleted at least a tenth of the rows, it rebuilds every index of event
-// with REINDEX INDEX CONCURRENTLY, one index after the other. It never runs
-// VACUUM FULL or CLUSTER and never rewrites the table: every service reads it.
+// that during a start-first overlap only one instance purges. It then goes name
+// by name and deletes, in small batches, every event past its time (qits-5391),
+// counted from created_at. A declared event has its own time. An undeclared one
+// has that of the newest event of its name if that one is declared, so that the
+// stored events of a name follow as soon as its publisher declares, and else its
+// own, the fallback it was stored with. Nothing younger than events.MinKeepDays
+// is deleted.
+//
+// After a run that deleted rows it runs a plain VACUUM (ANALYZE) on event. Once
+// a tenth of the rows were deleted since the last rebuild, and at most once a
+// day, it rebuilds every index of event with REINDEX INDEX CONCURRENTLY, one
+// index after the other. It never runs VACUUM FULL or CLUSTER and never rewrites
+// the table: every service reads it.
+//
+// Each run ends with a log line that names who still publishes without a keep.
 package retention
 
 import (
@@ -18,7 +25,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +33,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"qits.wohlben.eu/qits-events-goservice/internal/events"
 	"qits.wohlben.eu/qits-events-goservice/internal/store"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 )
@@ -37,22 +45,18 @@ const LockKey int64 = 0x716974732d726574
 const (
 	DefaultFirstDelay = time.Minute
 	DefaultPause      = 200 * time.Millisecond
-	// ReindexShare is the share of the rows a run must delete before the
-	// indexes are rebuilt.
+	// ReindexShare is the share of the rows that must be deleted since the last
+	// rebuild of the indexes before they are rebuilt.
 	ReindexShare = 0.10
 	// ReindexEvery is the least time between two index rebuilds.
 	ReindexEvery = 24 * time.Hour
+	// UndeclaredWindow is how far back a run looks for undeclared events.
+	UndeclaredWindow = 24 * time.Hour
 )
 
 // Options configures a Purger.
 type Options struct {
 	Pool *db.Pool
-	// Default is the retention of every name neither kept nor overridden.
-	Default time.Duration
-	// Overrides sets the retention of single names.
-	Overrides map[string]time.Duration
-	// Keep are the names never purged.
-	Keep []string
 	// Interval is the time between two runs.
 	Interval time.Duration
 	// Batch is the most rows one delete statement removes.
@@ -68,11 +72,9 @@ type Options struct {
 	Log     *slog.Logger
 }
 
-// Class is one retention class of a run.
-type Class struct {
-	// Name is the event name of an override class, or "" for the default class.
+// Name is what a run deleted of one name.
+type Name struct {
 	Name    string
-	Cutoff  time.Time
 	Deleted int64
 }
 
@@ -80,11 +82,14 @@ type Class struct {
 type Result struct {
 	// Locked is false when another session held the advisory lock and the run
 	// was skipped.
-	Locked    bool
-	Classes   []Class
+	Locked bool
+	// Names are the names the run deleted events of, sorted.
+	Names     []Name
 	Deleted   int64
 	Vacuumed  bool
 	Reindexed []string
+	// Undeclared are the events of the last UndeclaredWindow without a keep.
+	Undeclared []store.UndeclaredSinceRow
 }
 
 // Purger runs the purge.
@@ -93,6 +98,10 @@ type Purger struct {
 
 	mu          sync.Mutex
 	lastReindex time.Time
+	// sinceReindex counts the rows deleted since the last rebuild. Staged
+	// releases and frequent runs each stay below ReindexShare, together they
+	// do not. A restart forgets it, which only delays the next rebuild.
+	sinceReindex int64
 }
 
 // New constructs a Purger.
@@ -153,12 +162,8 @@ func (p *Purger) Run(ctx context.Context) (Result, error) {
 	start := time.Now()
 	res, err := p.run(ctx)
 	attrs := []any{"deleted", res.Deleted, "duration", time.Since(start).String()}
-	for _, c := range res.Classes {
-		label := c.Name
-		if label == "" {
-			label = "default"
-		}
-		attrs = append(attrs, "deleted."+label, c.Deleted)
+	for _, n := range res.Names {
+		attrs = append(attrs, "deleted."+n.Name, n.Deleted)
 	}
 	switch {
 	case err != nil:
@@ -193,95 +198,110 @@ func (p *Purger) run(ctx context.Context) (res Result, err error) {
 		return res, fmt.Errorf("count the rows: %w", err)
 	}
 	q := store.New(conn)
-	for _, c := range p.classes() {
-		n, err := p.purge(ctx, q, c)
-		c.Deleted = n
-		res.Classes = append(res.Classes, c)
-		res.Deleted += n
+	names, err := q.PurgeNames(ctx)
+	if err != nil {
+		return res, fmt.Errorf("list the names: %w", err)
+	}
+	for _, name := range names {
+		n, err := p.purge(ctx, conn, name)
+		if n > 0 {
+			res.Names = append(res.Names, Name{Name: name, Deleted: n})
+			res.Deleted += n
+			p.sinceReindex += n
+		}
 		if err != nil {
-			return res, fmt.Errorf("purge %s: %w", label(c), err)
+			return res, fmt.Errorf("purge %s: %w", name, err)
 		}
 	}
-	if res.Deleted == 0 {
-		return res, nil
-	}
 
-	// Space: plain VACUUM makes the dead tuples reusable; it cannot run in a
-	// transaction, and a bare Exec without arguments is a simple-protocol
-	// statement outside any.
-	if _, err := conn.Exec(ctx, "VACUUM (ANALYZE) event"); err != nil {
-		p.o.Log.Warn("could not vacuum the event table", "error", err)
-	} else {
-		res.Vacuumed = true
+	if res.Deleted > 0 {
+		// Space: plain VACUUM makes the dead tuples reusable; it cannot run in a
+		// transaction, and a bare Exec without arguments is a simple-protocol
+		// statement outside any.
+		if _, err := conn.Exec(ctx, "VACUUM (ANALYZE) event"); err != nil {
+			p.o.Log.Warn("could not vacuum the event table", "error", err)
+		} else {
+			res.Vacuumed = true
+		}
 	}
-	if float64(res.Deleted) >= ReindexShare*float64(before) && p.reindexDue() {
-		res.Reindexed = p.reindex(ctx, conn)
+	// Also after a run that deleted nothing: the share may have been reached
+	// within a day of the last rebuild.
+	if p.sinceReindex > 0 && float64(p.sinceReindex) >= ReindexShare*float64(before) && p.reindexDue() {
+		if res.Reindexed = p.reindex(ctx, conn); len(res.Reindexed) > 0 {
+			p.sinceReindex = 0
+		}
 	}
+	res.Undeclared = p.undeclared(ctx, q)
 	return res, nil
 }
 
-// classes are the retention classes of a run, the default class first, then the
-// overrides sorted by name.
-func (p *Purger) classes() []Class {
+// purge deletes the events of name that are past their time.
+func (p *Purger) purge(ctx context.Context, conn *pgxpool.Conn, name string) (int64, error) {
+	var newest store.NewestKeepOfNameRow
+	err := store.Ordered(ctx, conn, func(tx pgx.Tx) (err error) {
+		newest, err = store.New(tx).NewestKeepOfName(ctx, name)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil // deleted by hand since the names were read
+	}
+	if err != nil {
+		return 0, err
+	}
 	now := p.o.Now()
-	var out []Class
-	if p.o.Default > 0 {
-		out = append(out, Class{Cutoff: now.Add(-p.o.Default)})
+	batch := store.PurgeBatchOfNameParams{
+		Name:      name,
+		FromTime:  timestamp(time.Time{}),
+		Before:    timestamp(now.Add(-events.MinKeepDays * 24 * time.Hour)),
+		Now:       timestamp(now),
+		Follow:    newest.KeepDeclared,
+		NameDays:  newest.KeepDays,
+		BatchSize: int32(p.o.Batch),
 	}
-	names := make([]string, 0, len(p.o.Overrides))
-	for n := range p.o.Overrides {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	keep := map[string]bool{}
-	for _, n := range p.o.Keep {
-		keep[n] = true
-	}
-	for _, n := range names {
-		if keep[n] || p.o.Overrides[n] <= 0 {
-			continue // keep wins; config rejects the overlap at start-up anyway
-		}
-		out = append(out, Class{Name: n, Cutoff: now.Add(-p.o.Overrides[n])})
-	}
-	return out
-}
-
-// excluded are the names the default class never touches: kept and overridden.
-func (p *Purger) excluded() []string {
-	out := append([]string{}, p.o.Keep...)
-	for n := range p.o.Overrides {
-		out = append(out, n)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func (p *Purger) purge(ctx context.Context, q *store.Queries, c Class) (int64, error) {
-	cutoff := pgtype.Timestamptz{Time: c.Cutoff, Valid: true}
-	batch := int32(p.o.Batch)
-	excluded := p.excluded()
 	var total int64
 	for {
-		var n int64
-		var err error
-		if c.Name == "" {
-			n, err = q.PurgeBatchExcept(ctx, store.PurgeBatchExceptParams{Cutoff: cutoff, Excluded: excluded, BatchSize: batch})
-		} else {
-			n, err = q.PurgeBatchOfName(ctx, store.PurgeBatchOfNameParams{Cutoff: cutoff, Name: c.Name, BatchSize: batch})
-		}
-		total += n
+		var gone store.PurgeBatchOfNameRow
+		err := store.Ordered(ctx, conn, func(tx pgx.Tx) (err error) {
+			gone, err = store.New(tx).PurgeBatchOfName(ctx, batch)
+			return err
+		})
 		if err != nil {
 			return total, err
 		}
-		if n < int64(batch) {
+		total += gone.Deleted
+		if gone.Deleted < int64(p.o.Batch) {
 			return total, nil
 		}
+		batch.FromTime = gone.LastTime
 		select {
 		case <-ctx.Done():
 			return total, ctx.Err()
 		case <-time.After(p.o.Pause):
 		}
 	}
+}
+
+func timestamp(t time.Time) pgtype.Timestamptz {
+	return pgtype.Timestamptz{Time: t, Valid: true}
+}
+
+// undeclared logs who published events without a keep in the last
+// UndeclaredWindow, also when nobody did: qits-events refuses such events only
+// once this names none for a day (qits-5391).
+func (p *Purger) undeclared(ctx context.Context, q *store.Queries) []store.UndeclaredSinceRow {
+	rows, err := q.UndeclaredSince(ctx, timestamp(p.o.Now().Add(-UndeclaredWindow)))
+	if err != nil {
+		p.o.Log.Warn("could not list the events without a declared keep", "error", err)
+		return nil
+	}
+	var total int64
+	names := make([]string, len(rows))
+	for i, r := range rows {
+		total += r.Events
+		names[i] = fmt.Sprintf("%s (%s): %d", r.Name, r.Publisher, r.Events)
+	}
+	p.o.Log.Info("events of the last 24 hours without a declared keep", "events", total, "names", strings.Join(names, ", "))
+	return rows
 }
 
 func (p *Purger) reindexDue() bool {
@@ -371,11 +391,4 @@ func unlock(conn *pgxpool.Conn, key int64, log *slog.Logger) {
 		_ = conn.Conn().Close(ctx)
 	}
 	conn.Release()
-}
-
-func label(c Class) string {
-	if c.Name == "" {
-		return "the default class"
-	}
-	return c.Name
 }

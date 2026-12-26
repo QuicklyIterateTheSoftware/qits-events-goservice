@@ -176,6 +176,7 @@ func (h Handler) CreateEvent(ctx context.Context, call apigen.CreateEventCall) (
 		Environment: body.Environment,
 		Publisher:   body.Publisher,
 		Sender:      callerSubject(ctx),
+		Keep:        body.Keep,
 	})
 	if m, ok := refused(err, http.StatusBadRequest); ok {
 		return apigen.CreateEvent400(m), nil
@@ -208,6 +209,7 @@ func (h Handler) PublishEvent(ctx context.Context, call apigen.PublishEventCall)
 		OriginTraceID: body.OriginTraceID,
 		OnBehalfOf:    body.OnBehalfOf,
 		Sender:        callerSubject(ctx),
+		Keep:          body.Keep,
 	})
 	if m, ok := refused(err, http.StatusBadRequest); ok {
 		return apigen.PublishEvent400(m), nil

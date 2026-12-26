@@ -49,7 +49,8 @@ func (q *Queries) DistinctNames(ctx context.Context) ([]string, error) {
 
 const getEvent = `-- name: GetEvent :one
 select id, name, occurred_at, payload, description, parent_id, environment,
-       publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at
+       publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at,
+       keep_days, keep_declared
 from event
 where id = $1
 `
@@ -71,6 +72,8 @@ func (q *Queries) GetEvent(ctx context.Context, id string) (Event, error) {
 		&i.Sender,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.KeepDays,
+		&i.KeepDeclared,
 	)
 	return i, err
 }
@@ -78,12 +81,14 @@ func (q *Queries) GetEvent(ctx context.Context, id string) (Event, error) {
 const insertEvent = `-- name: InsertEvent :one
 insert into event (
     id, name, occurred_at, payload, description, parent_id, environment,
-    publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at
+    publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at,
+    keep_days, keep_declared
 ) values (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
 )
 returning id, name, occurred_at, payload, description, parent_id, environment,
-          publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at
+          publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at,
+          keep_days, keep_declared
 `
 
 type InsertEventParams struct {
@@ -100,6 +105,8 @@ type InsertEventParams struct {
 	Sender        *string
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+	KeepDays      *int32
+	KeepDeclared  bool
 }
 
 func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Event, error) {
@@ -117,6 +124,8 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Event
 		arg.Sender,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.KeepDays,
+		arg.KeepDeclared,
 	)
 	var i Event
 	err := row.Scan(
@@ -133,13 +142,16 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Event
 		&i.Sender,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.KeepDays,
+		&i.KeepDeclared,
 	)
 	return i, err
 }
 
 const listChildrenOf = `-- name: ListChildrenOf :many
 select id, name, occurred_at, payload, description, parent_id, environment,
-       publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at
+       publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at,
+       keep_days, keep_declared
 from event
 where parent_id = $1
 order by occurred_at desc, id desc
@@ -174,6 +186,8 @@ func (q *Queries) ListChildrenOf(ctx context.Context, arg ListChildrenOfParams) 
 			&i.Sender,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.KeepDays,
+			&i.KeepDeclared,
 		); err != nil {
 			return nil, err
 		}
@@ -185,59 +199,127 @@ func (q *Queries) ListChildrenOf(ctx context.Context, arg ListChildrenOfParams) 
 	return items, nil
 }
 
-const purgeBatchExcept = `-- name: PurgeBatchExcept :execrows
-delete from event where id in (
-    select old.id from event old
-    where old.created_at < $1 and old.name <> all($2::text[])
-    order by old.created_at
-    limit $3
-)
+const newestKeepOfName = `-- name: NewestKeepOfName :one
+select keep_days, keep_declared
+from event
+where name >= $1 and name <= $1
+order by name desc, created_at desc
+limit 1
 `
 
-type PurgeBatchExceptParams struct {
-	Cutoff    pgtype.Timestamptz
-	Excluded  []string
-	BatchSize int32
+type NewestKeepOfNameRow struct {
+	KeepDays     *int32
+	KeepDeclared bool
 }
 
-// Retention (qits-5384), the default class: one batch of the oldest events
-// stored before the cutoff whose name is neither kept nor overridden.
-func (q *Queries) PurgeBatchExcept(ctx context.Context, arg PurgeBatchExceptParams) (int64, error) {
-	result, err := q.db.Exec(ctx, purgeBatchExcept, arg.Cutoff, arg.Excluded, arg.BatchSize)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// Retention (qits-5391): what the newest event of a name says about its keeping.
+// Run it in Ordered. The name is a range of one and part of the order, which
+// only the index on (name, created_at) then has: with name = $1 the planner may
+// walk the one on created_at instead, which is the whole table for a name nobody
+// publishes any more.
+func (q *Queries) NewestKeepOfName(ctx context.Context, name string) (NewestKeepOfNameRow, error) {
+	row := q.db.QueryRow(ctx, newestKeepOfName, name)
+	var i NewestKeepOfNameRow
+	err := row.Scan(&i.KeepDays, &i.KeepDeclared)
+	return i, err
 }
 
-const purgeBatchOfName = `-- name: PurgeBatchOfName :execrows
-delete from event where id in (
-    select old.id from event old
-    where old.created_at < $1 and old.name = $2
-    order by old.created_at
-    limit $3
+const purgeBatchOfName = `-- name: PurgeBatchOfName :one
+with gone as (
+    delete from event where id = any(array(
+        select old.id from event old
+        where old.name >= $2 and old.name <= $2
+          and old.created_at >= $1::timestamptz
+          and old.created_at < $3::timestamptz
+          and old.created_at < $4::timestamptz - make_interval(hours => 24 *
+              case when $5::boolean and not old.keep_declared
+                   then $6::integer else old.keep_days end)
+        order by old.name, old.created_at
+        limit $7::integer
+    ))
+    returning created_at
 )
+select count(*) as deleted, coalesce(max(created_at), $1::timestamptz)::timestamptz as last_time
+from gone
 `
 
 type PurgeBatchOfNameParams struct {
-	Cutoff    pgtype.Timestamptz
+	FromTime  pgtype.Timestamptz
 	Name      string
+	Before    pgtype.Timestamptz
+	Now       pgtype.Timestamptz
+	Follow    bool
+	NameDays  *int32
 	BatchSize int32
 }
 
-// Retention (qits-5384), an override class: one batch of the oldest events of
-// one name stored before that name's cutoff.
-func (q *Queries) PurgeBatchOfName(ctx context.Context, arg PurgeBatchOfNameParams) (int64, error) {
-	result, err := q.db.Exec(ctx, purgeBatchOfName, arg.Cutoff, arg.Name, arg.BatchSize)
+type PurgeBatchOfNameRow struct {
+	Deleted  int64
+	LastTime pgtype.Timestamptz
+}
+
+// Retention (qits-5391): one batch of the oldest events of one name that are
+// past their time. That is an event's own keep_days, or name_days for an
+// undeclared event of a name whose newest event is declared (follow). Days of
+// null make the comparison null, which deletes nothing.
+//
+// before is the floor no event is deleted within, so that the scan never reads
+// the recent rows. from_time is where the last batch ended (last_time), so that
+// a batch does not read again the rows its predecessors left. Run it in
+// Ordered, with the name as in NewestKeepOfName. The ids are an array and not a
+// subquery, which the planner may join by reading the table.
+func (q *Queries) PurgeBatchOfName(ctx context.Context, arg PurgeBatchOfNameParams) (PurgeBatchOfNameRow, error) {
+	row := q.db.QueryRow(ctx, purgeBatchOfName,
+		arg.FromTime,
+		arg.Name,
+		arg.Before,
+		arg.Now,
+		arg.Follow,
+		arg.NameDays,
+		arg.BatchSize,
+	)
+	var i PurgeBatchOfNameRow
+	err := row.Scan(&i.Deleted, &i.LastTime)
+	return i, err
+}
+
+const purgeNames = `-- name: PurgeNames :many
+with recursive names as (
+    (select e.name from event e order by e.name limit 1)
+    union all
+    select (select e.name from event e where e.name > n.name order by e.name limit 1)
+    from names n
+    where n.name is not null
+)
+select n.name::text as name from names n where n.name is not null
+`
+
+// Retention (qits-5391): every name in the log. A loose scan jumps from name to
+// name in the index; select distinct would read the whole of it.
+func (q *Queries) PurgeNames(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, purgeNames)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const rowsByIDsCreatedAsc = `-- name: RowsByIDsCreatedAsc :many
 select id, name, occurred_at, payload, description, parent_id, environment,
-       publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at
+       publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at,
+       keep_days, keep_declared
 from event
 where id = any($1::text[])
 order by created_at asc, id asc
@@ -266,6 +348,8 @@ func (q *Queries) RowsByIDsCreatedAsc(ctx context.Context, dollar_1 []string) ([
 			&i.Sender,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.KeepDays,
+			&i.KeepDeclared,
 		); err != nil {
 			return nil, err
 		}
@@ -279,7 +363,8 @@ func (q *Queries) RowsByIDsCreatedAsc(ctx context.Context, dollar_1 []string) ([
 
 const rowsByIDsOccurredAsc = `-- name: RowsByIDsOccurredAsc :many
 select id, name, occurred_at, payload, description, parent_id, environment,
-       publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at
+       publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at,
+       keep_days, keep_declared
 from event
 where id = any($1::text[])
 order by occurred_at asc, id asc
@@ -308,6 +393,8 @@ func (q *Queries) RowsByIDsOccurredAsc(ctx context.Context, dollar_1 []string) (
 			&i.Sender,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.KeepDays,
+			&i.KeepDeclared,
 		); err != nil {
 			return nil, err
 		}
@@ -321,7 +408,8 @@ func (q *Queries) RowsByIDsOccurredAsc(ctx context.Context, dollar_1 []string) (
 
 const rowsByIDsOccurredDesc = `-- name: RowsByIDsOccurredDesc :many
 select id, name, occurred_at, payload, description, parent_id, environment,
-       publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at
+       publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at,
+       keep_days, keep_declared
 from event
 where id = any($1::text[])
 order by occurred_at desc, id desc
@@ -350,7 +438,44 @@ func (q *Queries) RowsByIDsOccurredDesc(ctx context.Context, dollar_1 []string) 
 			&i.Sender,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.KeepDays,
+			&i.KeepDeclared,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const undeclaredSince = `-- name: UndeclaredSince :many
+select name, coalesce(publisher, '')::text as publisher, count(*) as events
+from event
+where created_at >= $1 and not keep_declared
+group by name, publisher
+order by name, publisher
+`
+
+type UndeclaredSinceRow struct {
+	Name      string
+	Publisher string
+	Events    int64
+}
+
+// Who published events without a declared keep since a time (qits-5391).
+func (q *Queries) UndeclaredSince(ctx context.Context, since pgtype.Timestamptz) ([]UndeclaredSinceRow, error) {
+	rows, err := q.db.Query(ctx, undeclaredSince, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UndeclaredSinceRow
+	for rows.Next() {
+		var i UndeclaredSinceRow
+		if err := rows.Scan(&i.Name, &i.Publisher, &i.Events); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

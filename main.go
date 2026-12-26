@@ -85,13 +85,10 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 
 	if r := cfg.Retention; r.Enabled() {
 		purger := retention.New(retention.Options{
-			Pool:      pool,
-			Default:   r.Default,
-			Overrides: r.Overrides,
-			Keep:      r.Keep,
-			Interval:  r.Interval,
-			Batch:     r.Batch,
-			Log:       log,
+			Pool:     pool,
+			Interval: r.Interval,
+			Batch:    r.Batch,
+			Log:      log,
 		})
 		// Stopped when run returns, however it returns, and waited for
 		// before the pool closes.
@@ -113,11 +110,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	}
 
 	svc := events.NewService(events.Options{
-		Pool:              pool,
-		StoredSettle:      cfg.StoredSettle,
-		CutoverBefore:     cfg.CutoverBefore,
-		ShortestRetention: cfg.Retention.Shortest(),
-		Log:               log,
+		Pool:           pool,
+		StoredSettle:   cfg.StoredSettle,
+		CutoverBefore:  cfg.CutoverBefore,
+		UndeclaredKeep: cfg.Retention.UndeclaredKeep,
+		Log:            log,
 	})
 	svc.OnCreated(hub.Publish)
 	if certificate != nil {

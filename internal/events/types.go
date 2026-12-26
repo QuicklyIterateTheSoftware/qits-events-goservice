@@ -81,6 +81,11 @@ type Event struct {
 	Sender        *string
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	// KeepDays is how many days after CreatedAt the event is kept, nil for
+	// good. KeepDeclared is false when its publisher declared none and the
+	// days are the fallback.
+	KeepDays     *int32
+	KeepDeclared bool
 }
 
 // ToDTO is the event as docs/openapi.yml has it.
@@ -99,6 +104,7 @@ func (e Event) ToDTO() apigen.EventDto {
 		OriginTraceID: e.OriginTraceID,
 		OnBehalfOf:    e.OnBehalfOf,
 		Sender:        e.Sender,
+		Keep:          e.Keep(),
 	}
 }
 

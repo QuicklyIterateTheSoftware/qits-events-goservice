@@ -25,7 +25,8 @@ import (
 // (sticky param UUID numbering, exact-value instant freezing, unique token
 // freezing, and body-less SSE header verification), verifying byte-for-byte
 // JSON parity including key order for all 34 JSON interactions plus the SSE
-// stream interaction.
+// stream interaction. QITS_GOLDEN_UPDATE=true rewrites the recorded answers
+// instead; index.json, which names the requests, is edited by hand.
 type goldenOp struct {
 	OperationID     string            `json:"operationId"`
 	Method          string            `json:"method"`
@@ -198,7 +199,7 @@ func replayGolden(t *testing.T, baseURL string, prepare func(*http.Request), dir
 		t.Fatal(err)
 	}
 	committed, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(*op.File)))
-	if err != nil {
+	if err != nil && os.Getenv("QITS_GOLDEN_UPDATE") != "true" {
 		t.Fatal(err)
 	}
 
@@ -214,6 +215,12 @@ func replayGolden(t *testing.T, baseURL string, prepare func(*http.Request), dir
 
 	freezer := newEventsFreezer().seed(params, committedParams).uniqueTokens(setup.tokens)
 	got = freezer.freeze(got)
+	if os.Getenv("QITS_GOLDEN_UPDATE") == "true" {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(*op.File)), []byte(renderOrdered(got)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	want := decodeOrdered(t, committed)
 
 	if g, w := renderOrdered(got), renderOrdered(want); g != w {

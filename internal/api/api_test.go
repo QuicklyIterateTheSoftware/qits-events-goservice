@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -209,6 +210,30 @@ func TestAllRoutesAndErrorResponses(t *testing.T) {
 	res, _ = env.Request(t, "PUT", "/events/api/events/"+pubID, sysTok, diffPut)
 	if res.StatusCode != 400 {
 		t.Fatalf("PUT same sender mismatch: got %d, want 400", res.StatusCode)
+	}
+
+	// keep: refused below 8 days on both doors, accepted as null, shown when declared,
+	// and another keep is still a replay.
+	const keepBody = `{"name":"Kept","occurredAt":"2026-12-10T10:00:00Z","publisher":"p","keep":%s}`
+	keepID := uuid.NewString()
+	for _, tc := range []struct {
+		method, path, token, keep string
+		status                    int
+		says                      string
+	}{
+		{"PUT", "/" + keepID, sysTok, `"7d"`, 400, "keep must be at least 8d"},
+		{"PUT", "/" + keepID, sysTok, `"soon"`, 400, "keep must be"},
+		{"PUT", "/" + keepID, sysTok, `10`, 400, "invalid JSON"},
+		{"PUT", "/" + keepID, sysTok, `"10d"`, 201, `"keep":"10d"`},
+		{"PUT", "/" + keepID, sysTok, `"forever"`, 200, `"keep":"10d"`},
+		{"PUT", "/" + uuid.NewString(), sysTok, `null`, 201, `"keep":null`},
+		{"POST", "", adminTok, `"7d"`, 400, "keep must be at least 8d"},
+		{"POST", "", adminTok, `"forever"`, 200, `"keep":"forever"`},
+	} {
+		res, body = env.Request(t, tc.method, "/events/api/events"+tc.path, tc.token, fmt.Sprintf(keepBody, tc.keep))
+		if res.StatusCode != tc.status || !strings.Contains(body, tc.says) {
+			t.Fatalf("%s with keep %s: got %d %s, want %d with %s", tc.method, tc.keep, res.StatusCode, body, tc.status, tc.says)
+		}
 	}
 
 	// DELETE missing -> 404.

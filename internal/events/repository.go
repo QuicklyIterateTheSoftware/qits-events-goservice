@@ -44,6 +44,8 @@ func toEvent(row store.Event) Event {
 		Sender:        row.Sender,
 		CreatedAt:     AtStoredPrecision(row.CreatedAt.Time),
 		UpdatedAt:     AtStoredPrecision(row.UpdatedAt.Time),
+		KeepDays:      row.KeepDays,
+		KeepDeclared:  row.KeepDeclared,
 	}
 }
 
@@ -79,6 +81,8 @@ func (r *Repository) Insert(ctx context.Context, q *store.Queries, e Event) (Eve
 		Sender:        e.Sender,
 		CreatedAt:     ts(e.CreatedAt),
 		UpdatedAt:     ts(e.UpdatedAt),
+		KeepDays:      e.KeepDays,
+		KeepDeclared:  e.KeepDeclared,
 	})
 	if err != nil {
 		return Event{}, err

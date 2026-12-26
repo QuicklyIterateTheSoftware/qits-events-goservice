@@ -131,9 +131,7 @@ func TestLoadRetention(t *testing.T) {
 	if strings.Join(r.Keep, ",") != "ProjectCreated,ProjectChanged,ProjectDeleted,DeploymentActive,SoftwareRelease,RepositoryRenamed,TargetDeleted,UserDeleted,ReleaseRequestStateChanged" {
 		t.Fatalf("Keep = %v", r.Keep)
 	}
-	if r.Shortest() != 720*time.Hour {
-		t.Fatalf("Shortest() = %v", r.Shortest())
-	}
+	wantDays(t, r, map[string]int32{"ProjectCreated": 0, "BuildStatusChanged": 30})
 
 	t.Setenv("QITS_EVENTS_RETENTION", "1000h")
 	t.Setenv("QITS_EVENTS_RETENTION_OVERRIDES", " TargetLeaseChanged=240h , ReleaseRequestStepChanged=192h ,")
@@ -154,16 +152,33 @@ func TestLoadRetention(t *testing.T) {
 	if len(r.Keep) != len(DefaultRetentionKeep)+1 || r.Keep[len(r.Keep)-1] != "CertificateIssued" {
 		t.Fatalf("Keep = %v, want the default list plus CertificateIssued", r.Keep)
 	}
-	if r.Shortest() != 192*time.Hour {
-		t.Fatalf("Shortest() = %v", r.Shortest())
-	}
+	// 1000h are 41 days and 16 hours.
+	wantDays(t, r, map[string]int32{
+		"ProjectCreated": 0, "CertificateIssued": 0, "BuildStatusChanged": 42,
+		"TargetLeaseChanged": 10, "ReleaseRequestStepChanged": 8,
+	})
 
 	t.Setenv("QITS_EVENTS_RETENTION", "OFF")
 	cfg, err = Load()
 	if err != nil {
 		t.Fatalf("Load(off) error = %v", err)
 	}
-	if cfg.Retention.Enabled() || cfg.Retention.Shortest() != 0 {
+	if cfg.Retention.Enabled() {
 		t.Fatalf("expected retention off: %+v", cfg.Retention)
+	}
+	wantDays(t, cfg.Retention, map[string]int32{"ProjectCreated": 0, "BuildStatusChanged": 30, "TargetLeaseChanged": 10})
+}
+
+// wantDays checks UndeclaredKeep per name; 0 stands for good.
+func wantDays(t *testing.T, r Retention, want map[string]int32) {
+	t.Helper()
+	for name, days := range want {
+		got := int32(0)
+		if d := r.UndeclaredKeep(name); d != nil {
+			got = *d
+		}
+		if got != days {
+			t.Errorf("UndeclaredKeep(%s) = %d days, want %d", name, got, days)
+		}
 	}
 }

@@ -22,4 +22,6 @@ type Event struct {
 	Sender        *string
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+	KeepDays      *int32
+	KeepDeclared  bool
 }

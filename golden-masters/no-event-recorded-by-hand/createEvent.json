@@ -12,6 +12,7 @@
     "publisher": "eu.wohlben.qits:qits-events-frontend",
     "originTraceId": null,
     "onBehalfOf": null,
-    "sender": "qits-ci"
+    "sender": "qits-ci",
+    "keep": null
   }
 }

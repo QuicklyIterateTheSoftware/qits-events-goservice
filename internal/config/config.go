@@ -4,10 +4,14 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"qits.wohlben.eu/qits-events-goservice/internal/events"
 )
 
 // Required are the settings the service cannot start without. The deployer sets
@@ -34,20 +38,20 @@ const (
 	// keep polling cleanly without getting stuck on HTTP 400.
 	DefaultCutoverBefore = "2026-12-10T16:00:00Z"
 
-	// DefaultRetention is how long an event is kept after it was stored
-	// (qits-5384). QITS_EVENTS_RETENTION=off disables the purge.
-	DefaultRetention = 720 * time.Hour
-	// MinRetention is the floor of every retention, the default included: the
-	// witness windows of qits-workspaces waits read up to 7 days back by name.
-	MinRetention         = 192 * time.Hour
+	// DefaultRetention is how long an event is kept whose publisher declares no
+	// keep (qits-5391). QITS_EVENTS_RETENTION=off disables the purge.
+	DefaultRetention = events.DefaultKeepDays * 24 * time.Hour
+	// MinRetention is the floor of every retention, the default included.
+	MinRetention         = events.MinKeepDays * 24 * time.Hour
 	DefaultPurgeInterval = time.Hour
 	DefaultPurgeBatch    = 5000
 )
 
-// DefaultRetentionKeep are the event names never purged: consumers rebuild
-// their state from the whole history of these names (replay from the epoch),
-// and the checkout daemon reads the newest finalized release request with no
-// window. QITS_EVENTS_RETENTION_KEEP adds to this list and never replaces it.
+// DefaultRetentionKeep are the names whose undeclared events are kept for good:
+// consumers rebuild their state from the whole history of these names (replay
+// from the epoch), and the checkout daemon reads the newest finalized release
+// request with no window. QITS_EVENTS_RETENTION_KEEP adds to this list and never
+// replaces it.
 var DefaultRetentionKeep = []string{
 	"ProjectCreated",
 	"ProjectChanged",
@@ -72,14 +76,16 @@ type Stream struct {
 	MaxTotalPendingBytes int64 // QITS_EVENTS_STREAM_MAX_TOTAL_PENDING_BYTES
 }
 
-// Retention configures the purge of old events (qits-5384).
+// Retention configures the purge of old events (qits-5384). The times are only
+// the fallback for an event whose publisher declares no keep (qits-5391), and
+// are fixed when the event is stored.
 type Retention struct {
 	// Default is the retention of every name neither kept nor overridden;
 	// zero means the purge is off (QITS_EVENTS_RETENTION=off).
 	Default time.Duration // QITS_EVENTS_RETENTION
 	// Overrides sets a retention per name (QITS_EVENTS_RETENTION_OVERRIDES).
 	Overrides map[string]time.Duration
-	// Keep are the names never purged: DefaultRetentionKeep plus
+	// Keep are the names kept for good: DefaultRetentionKeep plus
 	// QITS_EVENTS_RETENTION_KEEP.
 	Keep     []string
 	Interval time.Duration // QITS_EVENTS_PURGE_INTERVAL
@@ -89,19 +95,23 @@ type Retention struct {
 // Enabled reports whether the purge runs at all.
 func (r Retention) Enabled() bool { return r.Default > 0 }
 
-// Shortest is the shortest retention in force (the default and every
-// override), or zero when the purge is off.
-func (r Retention) Shortest() time.Duration {
-	if !r.Enabled() {
-		return 0
+// UndeclaredKeep is how many days an event of name is kept when its publisher
+// declares no keep (qits-5391), nil for good. A part of a day counts as a whole
+// one. With the purge off the kept and overridden names still have their time,
+// so that they are stored right for when it is on again.
+func (r Retention) UndeclaredKeep(name string) *int32 {
+	if slices.Contains(r.Keep, name) {
+		return nil
 	}
-	shortest := r.Default
-	for _, d := range r.Overrides {
-		if d < shortest {
-			shortest = d
-		}
+	d, ok := r.Overrides[name]
+	if !ok {
+		d = r.Default
 	}
-	return shortest
+	days := int32(events.DefaultKeepDays)
+	if d > 0 {
+		days = int32(math.Ceil(d.Hours() / 24))
+	}
+	return &days
 }
 
 // Config holds every runtime setting.

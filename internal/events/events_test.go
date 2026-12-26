@@ -547,3 +547,86 @@ func TestValidationsQueryParsingChildrenNamesAndDelete(t *testing.T) {
 		t.Fatal("expected Delete NotFound on second call")
 	}
 }
+
+func TestKeepIsStoredShownAndNotComparedOnReplay(t *testing.T) {
+	pool := testkit.Database(t)
+	forever := map[string]bool{"KeptByTheSettings": true}
+	svc := events.NewService(events.Options{Pool: pool, UndeclaredKeep: func(name string) *int32 {
+		if forever[name] {
+			return nil
+		}
+		days := int32(12)
+		return &days
+	}})
+	ctx := context.Background()
+	when := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+
+	for _, tc := range []struct {
+		name     string
+		keep     *string
+		days     string
+		declared bool
+	}{
+		{"Declared", strPtr("10d"), "10", true},
+		{"Declared", strPtr("8d"), "8", true},
+		{"Declared", strPtr("36500d"), "36500", true},
+		{"Declared", strPtr("forever"), "null", true},
+		{"KeptByTheSettings", strPtr("10d"), "10", true},
+		{"KeptByTheSettings", nil, "null", false},
+		{"Undeclared", nil, "12", false},
+	} {
+		put := events.PublishInput{ID: uuid.NewString(), Name: tc.name, OccurredAt: &when, Publisher: "p", Keep: tc.keep}
+		res, err := svc.Publish(ctx, put)
+		if err != nil || res.Outcome != events.OutcomeCreated {
+			t.Fatalf("publish %+v: %+v, %v", tc, res, err)
+		}
+		posted, err := svc.Create(ctx, events.CreateInput{Name: tc.name, Publisher: "p", Keep: tc.keep})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range []events.Event{res.Event, posted} {
+			var days string
+			var declared bool
+			if err := pool.QueryRow(ctx, "select coalesce(keep_days::text, 'null'), keep_declared from event where id = $1", ev.ID).Scan(&days, &declared); err != nil {
+				t.Fatal(err)
+			}
+			if days != tc.days || declared != tc.declared {
+				t.Errorf("%+v is stored with %s days, declared %v", tc, days, declared)
+			}
+			if got := ev.ToDTO().Keep; fmt.Sprint(deref(got)) != fmt.Sprint(deref(tc.keep)) {
+				t.Errorf("%+v shows keep %v", tc, deref(got))
+			}
+		}
+
+		// A replay with another keep, or none, is the same event and changes nothing.
+		for _, other := range []*string{strPtr("99d"), strPtr("forever"), nil} {
+			put.Keep = other
+			res, err := svc.Publish(ctx, put)
+			if err != nil || res.Outcome != events.OutcomeReplayed || fmt.Sprint(deref(res.Event.Keep())) != fmt.Sprint(deref(tc.keep)) {
+				t.Errorf("replay of %+v with keep %v: %+v, %v", tc, deref(other), res, err)
+			}
+		}
+	}
+}
+
+func deref(s *string) any {
+	if s == nil {
+		return nil
+	}
+	return *s
+}
+
+func TestKeepIsRefused(t *testing.T) {
+	for value, says := range map[string]string{
+		"7d": "at least 8d", "1d": "at least 8d",
+		"36501d": "at most 36500d", "2147483648d": "at most 36500d", "99999999999999999999d": "at most 36500d",
+		"": "whole days", "0d": "whole days", "08d": "whole days", "10": "whole days", "-10d": "whole days",
+		"240h": "whole days", "10.5d": "whole days", " 10d": "whole days", "10d\n": "whole days", "Forever": "whole days",
+	} {
+		_, _, err := events.ParseKeep(&value, "keep")
+		var dom *events.Error
+		if !errors.As(err, &dom) || dom.Status != http.StatusBadRequest || !strings.Contains(dom.Message, says) {
+			t.Errorf("ParseKeep(%q) = %v, want a 400 that says %q", value, err, says)
+		}
+	}
+}

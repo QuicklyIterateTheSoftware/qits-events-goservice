@@ -1,9 +1,12 @@
 package retention_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -11,8 +14,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"qits.wohlben.eu/qits-events-goservice/internal/config"
 	"qits.wohlben.eu/qits-events-goservice/internal/retention"
+	"qits.wohlben.eu/qits-events-goservice/internal/store"
 	"qits.wohlben.eu/qits-events-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 )
@@ -33,13 +36,22 @@ func idAt(t testing.TB, at time.Time) string {
 	return u.String()
 }
 
-// insert stores one event as if it had been stored at createdAt.
+// forever is the days of an event kept for good.
+const forever = 0
+
+// insert stores one undeclared event with the fallback of 30 days, as if it had
+// been stored at createdAt.
 func insert(t testing.TB, pool *db.Pool, name string, createdAt time.Time) string {
+	t.Helper()
+	return insertKeep(t, pool, name, createdAt, 30, false)
+}
+
+func insertKeep(t testing.TB, pool *db.Pool, name string, createdAt time.Time, days int, declared bool) string {
 	t.Helper()
 	id := idAt(t, createdAt)
 	_, err := pool.Exec(context.Background(), `
-insert into event (id, name, occurred_at, payload, publisher, created_at, updated_at)
-values ($1, $2, $3, '{}', 'test', $3, $3)`, id, name, createdAt)
+insert into event (id, name, occurred_at, payload, publisher, created_at, updated_at, keep_days, keep_declared)
+values ($1, $2, $3, '{}', 'test', $3, $3, nullif($4::int, 0), $5)`, id, name, createdAt, days, declared)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,62 +81,107 @@ func remaining(t testing.TB, pool *db.Pool) map[string]bool {
 
 func purger(pool *db.Pool, now time.Time, key int64, o retention.Options) *retention.Purger {
 	o.Pool = pool
-	if o.Default == 0 {
-		o.Default = config.DefaultRetention
-	}
-	if o.Keep == nil {
-		o.Keep = config.DefaultRetentionKeep
-	}
 	o.Pause = -1
 	o.LockKey = key
 	o.Now = func() time.Time { return now }
 	return retention.New(o)
 }
 
-func TestRunPurgesEachClassKeepsKeptNamesAndReclaimsSpace(t *testing.T) {
+func TestRunDeletesEachEventAfterItsTime(t *testing.T) {
 	pool := testkit.Database(t)
-	ctx := context.Background()
 	now := time.Now().UTC()
-	h := func(n int) time.Time { return now.Add(-time.Duration(n) * time.Hour) }
+	d := func(n float64) time.Time { return now.Add(-time.Duration(n * 24 * float64(time.Hour))) }
+	present := map[string]bool{}
+	add := func(want bool, name string, at time.Time, days int, declared bool) {
+		present[insertKeep(t, pool, name, at, days, declared)] = want
+	}
 
-	oldDefault := insert(t, pool, "BuildStatusChanged", h(800))
-	newDefault := insert(t, pool, "BuildStatusChanged", h(100))
-	midDefault := insert(t, pool, "BuildStatusChanged", h(300)) // older than the override, younger than the default
-	keptOld := insert(t, pool, "ProjectCreated", h(2000))
-	keptRelease := insert(t, pool, "ReleaseRequestStateChanged", h(1500))
-	oldOverride := insert(t, pool, "TargetLeaseChanged", h(300))
-	newOverride := insert(t, pool, "TargetLeaseChanged", h(200))
+	// Declared events have their own time, also when the newest says another.
+	add(false, "Declared", d(21), 20, true)
+	add(true, "Declared", d(19), 20, true)
+	add(true, "Declared", d(500), forever, true)
+	add(false, "Declared", d(10.1), 10, true)
+	add(true, "Declared", d(9.9), 10, true)
 
-	p := purger(pool, now, 101, retention.Options{
-		Overrides: map[string]time.Duration{"TargetLeaseChanged": 240 * time.Hour},
-		Batch:     100,
-	})
-	res, err := p.Run(ctx)
+	// Undeclared events follow the newest event of their name, to a shorter time ...
+	add(false, "FollowsToTenDays", d(500), forever, false)
+	add(false, "FollowsToTenDays", d(11), 30, false)
+	add(true, "FollowsToTenDays", d(9), 30, false)
+	add(true, "FollowsToTenDays", d(12), 30, true)
+	add(true, "FollowsToTenDays", d(1), 10, true)
+	// ... and to for good.
+	add(true, "FollowsToForever", d(500), 30, false)
+	add(false, "FollowsToForever", d(31), 30, true)
+	add(true, "FollowsToForever", d(1), forever, true)
+
+	// The newest event is undeclared: every event has its own time.
+	add(false, "NewestUndeclared", d(31), 30, false)
+	add(true, "NewestUndeclared", d(29), 30, false)
+	add(false, "NewestUndeclared", d(11), 10, true)
+	add(true, "NewestUndeclared", d(1), 30, false)
+
+	// Nobody ever declared these.
+	add(false, "NeverDeclared", d(31), 30, false)
+	add(true, "NeverDeclared", d(29), 30, false)
+	add(false, "NeverDeclaredOverride", d(11), 10, false)
+	add(true, "NeverDeclaredKept", d(500), forever, false)
+
+	res, err := purger(pool, now, 101, retention.Options{Batch: 2}).Run(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Locked || res.Deleted != 2 {
-		t.Fatalf("Run() = %+v, want 2 rows deleted under the lock", res)
-	}
-	if len(res.Classes) != 2 || res.Classes[0].Name != "" || res.Classes[0].Deleted != 1 ||
-		res.Classes[1].Name != "TargetLeaseChanged" || res.Classes[1].Deleted != 1 {
-		t.Fatalf("classes = %+v", res.Classes)
-	}
 	left := remaining(t, pool)
-	for id, want := range map[string]bool{
-		oldDefault: false, newDefault: true, midDefault: true,
-		keptOld: true, keptRelease: true,
-		oldOverride: false, newOverride: true,
-	} {
+	rows := 0
+	for id, want := range present {
 		if left[id] != want {
-			t.Errorf("event %s present = %v, want %v", id, left[id], want)
+			var name, at string
+			_ = pool.QueryRow(context.Background(), "select name, created_at::text from event where id = $1", id).Scan(&name, &at)
+			t.Errorf("event %s (%s %s) present = %v, want %v", id, name, at, left[id], want)
+		}
+		if !want {
+			rows++
 		}
 	}
-
-	// 2 of 7 rows is over a tenth: vacuum, then every index rebuilt.
-	if !res.Vacuumed {
-		t.Fatal("expected a VACUUM after a run that deleted rows")
+	want := []retention.Name{
+		{Name: "Declared", Deleted: 2}, {Name: "FollowsToForever", Deleted: 1}, {Name: "FollowsToTenDays", Deleted: 2},
+		{Name: "NeverDeclared", Deleted: 1}, {Name: "NeverDeclaredOverride", Deleted: 1}, {Name: "NewestUndeclared", Deleted: 2},
 	}
+	if !res.Locked || !res.Vacuumed || res.Deleted != int64(rows) || !slices.Equal(res.Names, want) {
+		t.Fatalf("Run() = %+v, want %d rows deleted under the lock: %+v", res, rows, want)
+	}
+}
+
+// The indexes are rebuilt once a tenth of the rows went since the last rebuild,
+// over several runs, and at most once a day.
+func TestIndexesAreRebuiltAfterSeveralSmallRuns(t *testing.T) {
+	pool := testkit.Database(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	for i := 0; i < 100; i++ {
+		insertKeep(t, pool, "ProjectCreated", now.Add(-time.Duration(i)*time.Hour), forever, true)
+	}
+	old := func(n int) {
+		for i := 0; i < n; i++ {
+			insert(t, pool, "BuildStatusChanged", now.Add(-time.Duration(800+i)*time.Hour))
+		}
+	}
+	clock := now
+	p := retention.New(retention.Options{Pool: pool, Batch: 100, Pause: -1, LockKey: 106, Now: func() time.Time { return clock }})
+	run := func(deleted int64, rebuilt bool) retention.Result {
+		t.Helper()
+		res, err := p.Run(ctx)
+		if err != nil || res.Deleted != deleted || res.Vacuumed != (deleted > 0) || (len(res.Reindexed) > 0) != rebuilt {
+			t.Fatalf("Run() = %+v, %v; want %d deleted, rebuilt %v", res, err, deleted, rebuilt)
+		}
+		return res
+	}
+
+	old(4)
+	run(4, false)
+	old(4)
+	run(4, false)
+	old(4)
+	res := run(4, true) // 12 of about 100
 	sort.Strings(res.Reindexed)
 	want := "event_pkey,idx_event_created_at,idx_event_environment,idx_event_name_created_at,idx_event_name_occurred_at,idx_event_occurred_at,idx_event_parent_id"
 	if got := strings.Join(res.Reindexed, ","); got != want {
@@ -138,19 +195,47 @@ func TestRunPurgesEachClassKeepsKeptNamesAndReclaimsSpace(t *testing.T) {
 		t.Fatalf("%d invalid indexes left after the rebuild", invalid)
 	}
 
-	// Nothing left to purge: no vacuum, no rebuild.
-	res, err = p.Run(ctx)
-	if err != nil || res.Deleted != 0 || res.Vacuumed || len(res.Reindexed) != 0 {
-		t.Fatalf("second Run() = %+v, %v; want nothing done", res, err)
+	// Enough again, but within a day: the count waits for a later run.
+	old(20)
+	run(20, false)
+	run(0, false)
+	clock = now.Add(retention.ReindexEvery)
+	run(0, true)
+
+	// The count began anew with the rebuild.
+	clock = clock.Add(retention.ReindexEvery)
+	old(4)
+	run(4, false)
+}
+
+func TestRunNamesWhoPublishesWithoutAKeep(t *testing.T) {
+	pool := testkit.Database(t)
+	now := time.Now().UTC()
+	var logged bytes.Buffer
+	p := purger(pool, now, 107, retention.Options{Log: slog.New(slog.NewTextHandler(&logged, nil))})
+	run := func() []store.UndeclaredSinceRow {
+		t.Helper()
+		logged.Reset()
+		res, err := p.Run(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Undeclared
 	}
 
-	// A large purge within 24h of the last rebuild vacuums but does not rebuild.
-	for i := 0; i < 5; i++ {
-		insert(t, pool, "BuildStatusChanged", h(900+i))
+	insertKeep(t, pool, "TargetExecChanged", now.Add(-time.Hour), 10, true)
+	insert(t, pool, "TargetExecChanged", now.Add(-25*time.Hour))
+	if got := run(); len(got) != 0 || !strings.Contains(logged.String(), `without a declared keep" events=0 names=""`) {
+		t.Fatalf("undeclared = %+v, logged %s; want none and a line that says 0", got, &logged)
 	}
-	res, err = p.Run(ctx)
-	if err != nil || res.Deleted != 5 || !res.Vacuumed || len(res.Reindexed) != 0 {
-		t.Fatalf("third Run() = %+v, %v; want 5 deleted, vacuumed, no rebuild", res, err)
+
+	insert(t, pool, "TargetExecChanged", now.Add(-23*time.Hour))
+	insert(t, pool, "TargetExecChanged", now.Add(-time.Hour))
+	insert(t, pool, "BuildFailed", now.Add(-time.Hour))
+	got := run()
+	want := []store.UndeclaredSinceRow{{Name: "BuildFailed", Publisher: "test", Events: 1}, {Name: "TargetExecChanged", Publisher: "test", Events: 2}}
+	if !slices.Equal(got, want) || !strings.Contains(logged.String(), `events=3 names="BuildFailed (test): 1, TargetExecChanged (test): 2"`) {
+		t.Fatalf("undeclared = %+v, logged %s; want %+v", got, &logged, want)
 	}
 }
 
@@ -245,14 +330,14 @@ func TestStartRunsAfterTheFirstDelayAndStopsWithTheContext(t *testing.T) {
 // cursor's time instead of wedging on 400, and is not handed the old events of
 // a kept name again.
 func TestStoredOrderReadResumesAfterAPurgedCursor(t *testing.T) {
-	env := testkit.Start(t, testkit.Options{ShortestRetention: config.DefaultRetention})
+	env := testkit.Start(t, testkit.Options{})
 	tok := env.Idp.Mint(t, []string{"qits:admin"}, map[string]any{"sub": "listener"})
 	now := time.Now().UTC()
 	h := func(n int) time.Time { return now.Add(-time.Duration(n) * time.Hour) }
 
-	keptBefore := insert(t, env.Pool, "ProjectCreated", h(1000))
+	keptBefore := insertKeep(t, env.Pool, "ProjectCreated", h(1000), forever, false)
 	cursor := insert(t, env.Pool, "BuildStatusChanged", h(800))
-	keptAfter := insert(t, env.Pool, "ProjectCreated", h(790))
+	keptAfter := insertKeep(t, env.Pool, "ProjectCreated", h(790), forever, false)
 	recent := insert(t, env.Pool, "BuildStatusChanged", h(100))
 
 	res, err := purger(env.Pool, now, 105, retention.Options{Batch: 10}).Run(context.Background())
@@ -278,20 +363,12 @@ func TestStoredOrderReadResumesAfterAPurgedCursor(t *testing.T) {
 		t.Fatalf("resumed with %v, want [%s %s] and not the older kept %s", got, keptAfter, recent, keptBefore)
 	}
 
-	// An unknown id younger than every retention names nothing that was purged.
-	resp, body = env.Request(t, http.MethodGet, "/events/api/events?order=stored&cursor="+idAt(t, h(1)), tok, "")
-	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "cursor names no event") {
-		t.Fatalf("unknown recent cursor: %d %s, want 400", resp.StatusCode, body)
-	}
-}
-
-// With retention off nothing is purged, so an old unknown cursor stays a 400.
-func TestUnknownOldCursorIsRejectedWhenRetentionIsOff(t *testing.T) {
-	env := testkit.Start(t, testkit.Options{})
-	tok := env.Idp.Mint(t, []string{"qits:admin"}, map[string]any{"sub": "listener"})
-	old := idAt(t, time.Now().Add(-800*time.Hour))
-	resp, body := env.Request(t, http.MethodGet, "/events/api/events?order=stored&cursor="+old, tok, "")
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("old unknown cursor with retention off: %d %s, want 400", resp.StatusCode, body)
+	// The rule begins at 8 days, the shortest keep there is. An unknown id
+	// younger than that names nothing that was purged.
+	for hours, status := range map[int]int{193: http.StatusOK, 191: http.StatusBadRequest, 1: http.StatusBadRequest} {
+		resp, body = env.Request(t, http.MethodGet, "/events/api/events?order=stored&cursor="+idAt(t, h(hours)), tok, "")
+		if resp.StatusCode != status || status == http.StatusBadRequest && !strings.Contains(body, "cursor names no event") {
+			t.Errorf("unknown cursor of %d hours: %d %s, want %d", hours, resp.StatusCode, body, status)
+		}
 	}
 }

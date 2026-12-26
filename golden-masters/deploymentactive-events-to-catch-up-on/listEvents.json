@@ -13,7 +13,8 @@
       "publisher": "eu.wohlben.qits:qits-deployments-service",
       "originTraceId": null,
       "onBehalfOf": null,
-      "sender": "qits-ci"
+      "sender": "qits-ci",
+      "keep": null
     },
     {
       "id": "00000000-0000-4000-8000-000000000002",
@@ -28,7 +29,8 @@
       "publisher": "eu.wohlben.qits:qits-deployments-service",
       "originTraceId": null,
       "onBehalfOf": null,
-      "sender": "qits-ci"
+      "sender": "qits-ci",
+      "keep": null
     }
   ],
   "nextCursor": null

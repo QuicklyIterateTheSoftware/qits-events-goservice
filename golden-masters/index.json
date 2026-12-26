@@ -738,6 +738,45 @@
       ]
     },
     {
+      "name": "no event with the given id, to be kept for good",
+      "slug": "no-event-with-the-given-id-to-be-kept-for-good",
+      "params": {
+        "eventId": "00000000-0000-4000-8000-000000000001"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "publishEvent",
+          "method": "PUT",
+          "path": "/events/api/events/{eventId}",
+          "body": {
+            "name": "DeploymentActive",
+            "occurredAt": "2026-01-01T00:00:00Z",
+            "payload": "{\"application\":\"qits-eventstream-pact\"}",
+            "description": null,
+            "parentId": null,
+            "environment": null,
+            "publisher": "eu.wohlben.qits:qits-deployments-service",
+            "keep": "forever"
+          },
+          "status": 201,
+          "file": "no-event-with-the-given-id-to-be-kept-for-good/publishEvent.json",
+          "frozen": {
+            "ids": [
+              "$.event.id"
+            ],
+            "instants": [
+              "$.event.occurredAt",
+              "$.event.createdAt",
+              "$.event.updatedAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "no events",
       "slug": "no-events",
       "params": {},

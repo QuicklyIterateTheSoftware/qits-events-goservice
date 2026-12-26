@@ -28,23 +28,23 @@ type Options struct {
 	Pool          *db.Pool
 	StoredSettle  time.Duration
 	CutoverBefore time.Time
-	// ShortestRetention is the shortest retention in force (qits-5384): an
-	// unknown stored-order cursor whose UUIDv7 is older than it was purged.
-	// Zero when the purge is off.
-	ShortestRetention time.Duration
-	Now               func() time.Time
-	Log               *slog.Logger
+	// UndeclaredKeep is how many days an event of name is kept when its
+	// publisher declares no keep, nil for good. Without it that is
+	// DefaultKeepDays for every name.
+	UndeclaredKeep func(name string) *int32
+	Now            func() time.Time
+	Log            *slog.Logger
 }
 
 // Service owns every read and write operation of the event log.
 type Service struct {
-	pool          *db.Pool
-	repo          *Repository
-	storedSettle  time.Duration
-	cutoverBefore time.Time
-	shortest      time.Duration
-	now           func() time.Time
-	log           *slog.Logger
+	pool           *db.Pool
+	repo           *Repository
+	storedSettle   time.Duration
+	cutoverBefore  time.Time
+	undeclaredKeep func(name string) *int32
+	now            func() time.Time
+	log            *slog.Logger
 
 	mu        sync.RWMutex
 	onCreated []func(Created)
@@ -60,14 +60,21 @@ func NewService(o Options) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
+	undeclaredKeep := o.UndeclaredKeep
+	if undeclaredKeep == nil {
+		undeclaredKeep = func(string) *int32 {
+			days := int32(DefaultKeepDays)
+			return &days
+		}
+	}
 	return &Service{
-		pool:          o.Pool,
-		repo:          NewRepository(o.Pool),
-		storedSettle:  o.StoredSettle,
-		cutoverBefore: o.CutoverBefore.UTC(),
-		shortest:      o.ShortestRetention,
-		now:           now,
-		log:           log,
+		pool:           o.Pool,
+		repo:           NewRepository(o.Pool),
+		storedSettle:   o.StoredSettle,
+		cutoverBefore:  o.CutoverBefore.UTC(),
+		undeclaredKeep: undeclaredKeep,
+		now:            now,
+		log:            log,
 	}
 }
 
@@ -99,6 +106,7 @@ type CreateInput struct {
 	Environment *string
 	Publisher   string
 	Sender      string
+	Keep        *string
 }
 
 // Create records an event under a service-generated UUIDv7 id.
@@ -122,6 +130,10 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Event, error) {
 	if err := RequirePublisher(in.Publisher, "publisher"); err != nil {
 		return Event{}, err
 	}
+	keepDays, keepDeclared, err := s.keepOf(in.Name, in.Keep)
+	if err != nil {
+		return Event{}, err
+	}
 	pub := in.Publisher
 	var sender *string
 	if strings.TrimSpace(in.Sender) != "" {
@@ -138,17 +150,19 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Event, error) {
 		defer tx.Rollback(ctx)
 		now := AtStoredPrecision(s.now())
 		row, err := s.repo.Insert(ctx, store.New(tx), Event{
-			ID:          id,
-			Name:        in.Name,
-			OccurredAt:  when,
-			Payload:     in.Payload,
-			Description: in.Description,
-			ParentID:    cause,
-			Environment: tier,
-			Publisher:   &pub,
-			Sender:      sender,
-			CreatedAt:   now,
-			UpdatedAt:   now,
+			ID:           id,
+			Name:         in.Name,
+			OccurredAt:   when,
+			Payload:      in.Payload,
+			Description:  in.Description,
+			ParentID:     cause,
+			Environment:  tier,
+			Publisher:    &pub,
+			Sender:       sender,
+			CreatedAt:    now,
+			UpdatedAt:    now,
+			KeepDays:     keepDays,
+			KeepDeclared: keepDeclared,
 		})
 		if err != nil {
 			return err
@@ -179,6 +193,7 @@ type PublishInput struct {
 	OriginTraceID *string
 	OnBehalfOf    *string
 	Sender        string
+	Keep          *string
 }
 
 // Publish performs idempotent publish under the caller's UUID.
@@ -209,6 +224,10 @@ func (s *Service) Publish(ctx context.Context, in PublishInput) (Published, erro
 		return Published{}, err
 	}
 	actor, err := NormalizeSubject(in.OnBehalfOf, "onBehalfOf")
+	if err != nil {
+		return Published{}, err
+	}
+	keepDays, keepDeclared, err := s.keepOf(in.Name, in.Keep)
 	if err != nil {
 		return Published{}, err
 	}
@@ -248,6 +267,8 @@ func (s *Service) Publish(ctx context.Context, in PublishInput) (Published, erro
 				Sender:        sender,
 				CreatedAt:     now,
 				UpdatedAt:     now,
+				KeepDays:      keepDays,
+				KeepDeclared:  keepDeclared,
 			})
 			if err != nil {
 				// Concurrent identical PUT raced on the primary key: re-check outside this aborted tx.
@@ -303,6 +324,9 @@ func findInTx(ctx context.Context, q *store.Queries, id string) (Event, bool, er
 	return toEvent(row), true, nil
 }
 
+// checkReplay does not compare keep: the first stored one stays. Otherwise a
+// retry from a build that declares another, or none yet, would be refused for
+// good.
 func checkReplay(
 	existing Event,
 	name string,
@@ -382,7 +406,7 @@ func (s *Service) ListWithSettle(ctx context.Context, query Query, settledBefore
 			// Every row in Go's DB was stored after cutover, so resume from
 			// the start of Go's DB instead of 400.
 			query.Cursor = nil
-		} else if at, ok := purgedCursorTime(query.Cursor.ID, s.shortest, s.now()); ok {
+		} else if at, ok := purgedCursorTime(query.Cursor.ID, s.now()); ok {
 			// The cursor's row was purged by retention (qits-5384). Resume
 			// just before the time its UUIDv7 carries rather than from the
 			// start of the log, so that a listener that also reads a kept
@@ -539,18 +563,15 @@ func isPreCutoverID(id string, cutover time.Time) bool {
 const PurgedCursorMargin = 5 * time.Minute
 
 // purgedCursorTime reports the embedded time of id when id is a UUIDv7 older
-// than now minus the shortest retention in force, i.e. a cursor whose row the
-// purge may have removed. A zero shortest (purge off) disables the rule.
-func purgedCursorTime(id string, shortest time.Duration, now time.Time) (time.Time, bool) {
-	if shortest <= 0 {
-		return time.Time{}, false
-	}
+// than MinKeepDays, i.e. a cursor whose row the purge may have removed: no event
+// is kept for less.
+func purgedCursorTime(id string, now time.Time) (time.Time, bool) {
 	u, err := uuid.Parse(id)
 	if err != nil || u.Version() != 7 {
 		return time.Time{}, false
 	}
 	at := uuidV7Time(u)
-	return at, at.Before(now.Add(-shortest))
+	return at, at.Before(now.Add(-MinKeepDays * 24 * time.Hour))
 }
 
 func uuidV7Time(u uuid.UUID) time.Time {

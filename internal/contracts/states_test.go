@@ -215,6 +215,10 @@ func (s *states) handlers() map[string]func() stateSetup {
 		"no event with the given id": func() stateSetup {
 			return paramsOnly(map[string]any{"eventId": uuid.NewString()})
 		},
+		// Its recording publishes with a declared keep (qits-5391).
+		"no event with the given id, to be kept for good": func() stateSetup {
+			return paramsOnly(map[string]any{"eventId": uuid.NewString()})
+		},
 		"an event with the given id": func() stateSetup {
 			eventID := uuid.NewString()
 			when := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

@@ -11,6 +11,8 @@ erDiagram
     timestamptz created_at "not null"
     text description
     varchar environment "length 64"
+    integer keep_days
+    boolean keep_declared "not null"
     varchar name "not null, length 512"
     timestamptz occurred_at "not null"
     varchar on_behalf_of "length 255"

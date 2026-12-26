@@ -19,6 +19,10 @@ type CreateEventRequest struct {
 	ParentID    *string `json:"parentId"`
 	Environment *string `json:"environment"`
 	Publisher   string  `json:"publisher"`
+	// How long the event is kept after it was stored: `forever`, or whole days from 8d to 36500d.
+	// Every event of a name should say the same. The first stored value stays when the event is
+	// published again. Without it the settings of qits-events decide.
+	Keep *string `json:"keep"`
 }
 
 // ErrorMessage is the document's schema.
@@ -41,6 +45,9 @@ type EventDto struct {
 	OriginTraceID *string `json:"originTraceId"`
 	OnBehalfOf    *string `json:"onBehalfOf"`
 	Sender        *string `json:"sender"`
+	// How long the event is kept after createdAt, as its publisher declared it: `forever`, or
+	// whole days such as `10d`. Null when it declared nothing.
+	Keep *string `json:"keep"`
 }
 
 // Instant is the document's schema.
@@ -57,6 +64,10 @@ type PublishEventRequest struct {
 	Publisher     string  `json:"publisher"`
 	OriginTraceID *string `json:"originTraceId"`
 	OnBehalfOf    *string `json:"onBehalfOf"`
+	// How long the event is kept after it was stored: `forever`, or whole days from 8d to 36500d.
+	// Every event of a name should say the same. The first stored value stays when the event is
+	// published again. Without it the settings of qits-events decide.
+	Keep *string `json:"keep"`
 }
 
 // Response is the document's schema.
