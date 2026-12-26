@@ -28,23 +28,18 @@ type Options struct {
 	Pool          *db.Pool
 	StoredSettle  time.Duration
 	CutoverBefore time.Time
-	// UndeclaredKeep is how many days an event of name is kept when its
-	// publisher declares no keep, nil for good. Without it that is
-	// DefaultKeepDays for every name.
-	UndeclaredKeep func(name string) *int32
-	Now            func() time.Time
-	Log            *slog.Logger
+	Now           func() time.Time
+	Log           *slog.Logger
 }
 
 // Service owns every read and write operation of the event log.
 type Service struct {
-	pool           *db.Pool
-	repo           *Repository
-	storedSettle   time.Duration
-	cutoverBefore  time.Time
-	undeclaredKeep func(name string) *int32
-	now            func() time.Time
-	log            *slog.Logger
+	pool          *db.Pool
+	repo          *Repository
+	storedSettle  time.Duration
+	cutoverBefore time.Time
+	now           func() time.Time
+	log           *slog.Logger
 
 	mu        sync.RWMutex
 	onCreated []func(Created)
@@ -60,21 +55,13 @@ func NewService(o Options) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	undeclaredKeep := o.UndeclaredKeep
-	if undeclaredKeep == nil {
-		undeclaredKeep = func(string) *int32 {
-			days := int32(DefaultKeepDays)
-			return &days
-		}
-	}
 	return &Service{
-		pool:           o.Pool,
-		repo:           NewRepository(o.Pool),
-		storedSettle:   o.StoredSettle,
-		cutoverBefore:  o.CutoverBefore.UTC(),
-		undeclaredKeep: undeclaredKeep,
-		now:            now,
-		log:            log,
+		pool:          o.Pool,
+		repo:          NewRepository(o.Pool),
+		storedSettle:  o.StoredSettle,
+		cutoverBefore: o.CutoverBefore.UTC(),
+		now:           now,
+		log:           log,
 	}
 }
 
@@ -106,7 +93,7 @@ type CreateInput struct {
 	Environment *string
 	Publisher   string
 	Sender      string
-	Keep        *string
+	Keep        string
 }
 
 // Create records an event under a service-generated UUIDv7 id.
@@ -130,7 +117,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Event, error) {
 	if err := RequirePublisher(in.Publisher, "publisher"); err != nil {
 		return Event{}, err
 	}
-	keepDays, keepDeclared, err := s.keepOf(in.Name, in.Keep)
+	keepDays, err := ParseKeep(in.Keep, "keep")
 	if err != nil {
 		return Event{}, err
 	}
@@ -162,7 +149,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Event, error) {
 			CreatedAt:    now,
 			UpdatedAt:    now,
 			KeepDays:     keepDays,
-			KeepDeclared: keepDeclared,
+			KeepDeclared: true,
 		})
 		if err != nil {
 			return err
@@ -193,7 +180,7 @@ type PublishInput struct {
 	OriginTraceID *string
 	OnBehalfOf    *string
 	Sender        string
-	Keep          *string
+	Keep          string
 }
 
 // Publish performs idempotent publish under the caller's UUID.
@@ -227,7 +214,7 @@ func (s *Service) Publish(ctx context.Context, in PublishInput) (Published, erro
 	if err != nil {
 		return Published{}, err
 	}
-	keepDays, keepDeclared, err := s.keepOf(in.Name, in.Keep)
+	keepDays, err := ParseKeep(in.Keep, "keep")
 	if err != nil {
 		return Published{}, err
 	}
@@ -268,7 +255,7 @@ func (s *Service) Publish(ctx context.Context, in PublishInput) (Published, erro
 				CreatedAt:     now,
 				UpdatedAt:     now,
 				KeepDays:      keepDays,
-				KeepDeclared:  keepDeclared,
+				KeepDeclared:  true,
 			})
 			if err != nil {
 				// Concurrent identical PUT raced on the primary key: re-check outside this aborted tx.
@@ -325,8 +312,7 @@ func findInTx(ctx context.Context, q *store.Queries, id string) (Event, bool, er
 }
 
 // checkReplay does not compare keep: the first stored one stays. Otherwise a
-// retry from a build that declares another, or none yet, would be refused for
-// good.
+// retry from a build that declares another would be refused for good.
 func checkReplay(
 	existing Event,
 	name string,

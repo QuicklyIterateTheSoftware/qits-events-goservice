@@ -21,8 +21,8 @@ type CreateEventRequest struct {
 	Publisher   string  `json:"publisher"`
 	// How long the event is kept after it was stored: `forever`, or whole days from 8d to 36500d.
 	// Every event of a name should say the same. The first stored value stays when the event is
-	// published again. Without it the settings of qits-events decide.
-	Keep *string `json:"keep"`
+	// published again.
+	Keep string `json:"keep"`
 }
 
 // ErrorMessage is the document's schema.
@@ -46,7 +46,7 @@ type EventDto struct {
 	OnBehalfOf    *string `json:"onBehalfOf"`
 	Sender        *string `json:"sender"`
 	// How long the event is kept after createdAt, as its publisher declared it: `forever`, or
-	// whole days such as `10d`. Null when it declared nothing.
+	// whole days such as `10d`. Null for an event stored before publishers had to declare it.
 	Keep *string `json:"keep"`
 }
 
@@ -66,8 +66,8 @@ type PublishEventRequest struct {
 	OnBehalfOf    *string `json:"onBehalfOf"`
 	// How long the event is kept after it was stored: `forever`, or whole days from 8d to 36500d.
 	// Every event of a name should say the same. The first stored value stays when the event is
-	// published again. Without it the settings of qits-events decide.
-	Keep *string `json:"keep"`
+	// published again.
+	Keep string `json:"keep"`
 }
 
 // Response is the document's schema.

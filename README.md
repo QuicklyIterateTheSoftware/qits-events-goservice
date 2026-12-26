@@ -29,32 +29,25 @@ The log does not grow forever (`qits-5384`). The publisher of an event says how 
 (`qits-5391`), and a purge goroutine deletes the event that long after its `created_at` (the time this
 service stored it, not the publisher's `occurredAt`).
 
-**`keep`** in the body of `PUT /events/api/events/{id}` and `POST /events/api/events` is `"forever"` or
-whole days such as `"10d"`, from `8d` to `36500d` (100 years); anything else answers 400. The floor of 8
-days is there because the waits of qits-workspaces read up to 7 days back and may name any event. All
-events of one name should say the same. `keep` is not part of the comparison of a replay: the first stored
-value stays, and a retry with another one answers 200. An event read back shows the `keep` its publisher
-declared, else `null`. The live stream does not carry it.
+**`keep`** is required in the body of `PUT /events/api/events/{id}` and `POST /events/api/events`:
+`"forever"` or whole days such as `"10d"`, from `8d` to `36500d` (100 years). Anything else answers 400,
+and so does a missing, null or empty one. The floor of 8 days is there because the waits of
+qits-workspaces read up to 7 days back and may name any event. An event that consumers replay from the
+epoch, or read with no window, has to be kept `forever`. All events of one name should say the same.
+`keep` is not part of the comparison of a replay: the first stored value stays, and a retry with another
+one answers 200. An event read back shows the `keep` its publisher declared. The live stream does not
+carry it.
 
-**Undeclared events.** `keep` is optional until `qits-5391` ends. Until then the settings below are the
-fallback: an event without it is stored with the time they give its name at that moment, a part of a day
-counting as a whole one. A later change of a setting does not reach stored events.
+**Undeclared events** are those stored before `keep` was required. They read back with `keep` null and
+have the fallback of that time: for good for the names consumers replayed then (listed in
+`migrations/V0004__event_keep_undeclared_for_good.sql`), 30 days for the others.
+
+No setting says how long an event is kept. Two say how the purge runs:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `QITS_EVENTS_RETENTION` | `720h` (30 days) | Time of an undeclared event whose name is neither kept nor overridden. `off` disables the purge, for declared events too; undeclared ones are then stored with 30 days. |
-| `QITS_EVENTS_RETENTION_OVERRIDES` | empty | Comma list of `Name=duration`, a time of its own for each name (e.g. `ReleaseRequestStepChanged=240h,TargetLeaseChanged=240h`). |
-| `QITS_EVENTS_RETENTION_KEEP` | empty | Names kept for good, **added** to the built-in list below; it never replaces it. |
 | `QITS_EVENTS_PURGE_INTERVAL` | `1h` | Time between two runs. The first run starts one minute after start-up. |
 | `QITS_EVENTS_PURGE_BATCH` | `5000` | Most rows one `DELETE` removes. |
-
-The built-in names are kept for good because consumers rebuild their state from their whole history (a
-listener replaying from the epoch) or read them with no window (the checkout daemon): `ProjectCreated`,
-`ProjectChanged`, `ProjectDeleted`, `DeploymentActive`, `SoftwareRelease`, `RepositoryRenamed`,
-`TargetDeleted`, `UserDeleted`, `ReleaseRequestStateChanged`.
-
-A setting shorter than `192h` (the 8 days), a malformed override, a name overridden twice, or a name that
-is both kept and overridden refuses start-up.
 
 **Which time counts.** The purge goes name by name:
 
@@ -71,10 +64,6 @@ another instance holds it (a `start-first` overlap). It deletes batch by batch, 
 the run and is logged. Its statements read through the indexes, never the whole table
 (`internal/store/plans_test.go`), but each run does look at every event older than 8 days that it keeps.
 
-**Who does not declare yet.** Each run ends with the log line `events of the last 24 hours without a
-declared keep`: their number (`events`, 0 when there are none) and their names with publisher and count.
-There is no such line while the purge is off.
-
 **Space.** After a run that deleted rows it runs a plain `VACUUM (ANALYZE) event`, so new inserts reuse
 the freed pages and the table stops growing. Once at least 10 % of the rows were deleted since the last
 rebuild, over however many runs, and at most once a day, it rebuilds every index of `event` with
@@ -88,7 +77,7 @@ rebuild (for instance a role not allowed to run it) is logged and the purge goes
 time any event is kept, the read resumes at the id's embedded time minus 5 minutes (the margin covers the
 gap between the publisher minting the id and this service storing the row), so no surviving event is
 skipped and the older events of kept names are not handed out again. Any other unknown id still answers
-400. The rule also holds while the purge is `off`, as rows may have been purged before.
+400.
 
 ## Build and test
 

@@ -40,6 +40,7 @@ func TestPublishIdempotencySenderAndValidations(t *testing.T) {
 		Description:   strPtr("first wording"),
 		Environment:   strPtr("dev"),
 		Publisher:     "eu.wohlben.qits:qits-deployments-service",
+		Keep:          "30d",
 		OriginTraceID: strPtr("0123456789abcdef0123456789abcdef"),
 		OnBehalfOf:    strPtr("tok-agent-1"),
 		Sender:        "dev-qits-deployments",
@@ -61,6 +62,7 @@ func TestPublishIdempotencySenderAndValidations(t *testing.T) {
 		Description:   strPtr("improved wording ignored on replay"),
 		Environment:   strPtr("dev"),
 		Publisher:     "eu.wohlben.qits:qits-deployments-service",
+		Keep:          "30d",
 		OriginTraceID: strPtr("0123456789abcdef0123456789abcdef"),
 		OnBehalfOf:    strPtr("tok-agent-1"),
 		Sender:        "dev-qits-deployments",
@@ -82,6 +84,7 @@ func TestPublishIdempotencySenderAndValidations(t *testing.T) {
 		OccurredAt: &when2,
 		Payload:    strPtr(`{"other":true}`),
 		Publisher:  "eu.wohlben.qits:qits-ci-service",
+		Keep:       "30d",
 		Sender:     "dev-qits-ci",
 	})
 	var dom *events.Error
@@ -97,6 +100,7 @@ func TestPublishIdempotencySenderAndValidations(t *testing.T) {
 		Payload:       strPtr(`{"app":"other"}`),
 		Environment:   strPtr("dev"),
 		Publisher:     "eu.wohlben.qits:qits-deployments-service",
+		Keep:          "30d",
 		OriginTraceID: strPtr("0123456789abcdef0123456789abcdef"),
 		OnBehalfOf:    strPtr("tok-agent-1"),
 		Sender:        "dev-qits-deployments",
@@ -112,6 +116,7 @@ func TestPublishIdempotencySenderAndValidations(t *testing.T) {
 		OccurredAt: &when,
 		ParentID:   strPtr(id),
 		Publisher:  "pub",
+		Keep:       "30d",
 	})
 	if !errors.As(err, &dom) || dom.Status != http.StatusBadRequest {
 		t.Fatalf("expected 400 for self-parent, got %v", err)
@@ -121,6 +126,7 @@ func TestPublishIdempotencySenderAndValidations(t *testing.T) {
 		Name:       "X",
 		OccurredAt: &when,
 		Publisher:  "pub",
+		Keep:       "30d",
 	})
 	if !errors.As(err, &dom) || dom.Status != http.StatusBadRequest {
 		t.Fatalf("expected 400 for non-canonical UUID, got %v", err)
@@ -148,6 +154,7 @@ func TestPagingBudgetStoredOrderAndProjectNamesWidening(t *testing.T) {
 		OccurredAt: &t1,
 		Payload:    strPtr(fmt.Sprintf(`{"projectId":"%s","slug":"%s"}`, projID, slug)),
 		Publisher:  "pub",
+		Keep:       "30d",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -157,6 +164,7 @@ func TestPagingBudgetStoredOrderAndProjectNamesWidening(t *testing.T) {
 		OccurredAt: &t2,
 		Payload:    strPtr(fmt.Sprintf(`{"projectId":"%s"}`, projID)),
 		Publisher:  "pub",
+		Keep:       "30d",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -166,6 +174,7 @@ func TestPagingBudgetStoredOrderAndProjectNamesWidening(t *testing.T) {
 		OccurredAt: &t3,
 		Payload:    strPtr(fmt.Sprintf(`{"projectId":"%s"}`, slug)),
 		Publisher:  "pub",
+		Keep:       "30d",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -202,11 +211,11 @@ func TestPagingBudgetStoredOrderAndProjectNamesWidening(t *testing.T) {
 	big := strings.Repeat("x", 700*1024)
 	t4 := time.Date(2026, 2, 1, 0, 0, 1, 0, time.UTC)
 	t5 := time.Date(2026, 2, 1, 0, 0, 2, 0, time.UTC)
-	_, err = svc.Create(ctx, events.CreateInput{Name: "BigEvent", OccurredAt: &t4, Payload: &big, Publisher: "pub"})
+	_, err = svc.Create(ctx, events.CreateInput{Name: "BigEvent", OccurredAt: &t4, Payload: &big, Publisher: "pub", Keep: "30d"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc.Create(ctx, events.CreateInput{Name: "BigEvent", OccurredAt: &t5, Payload: &big, Publisher: "pub"})
+	_, err = svc.Create(ctx, events.CreateInput{Name: "BigEvent", OccurredAt: &t5, Payload: &big, Publisher: "pub", Keep: "30d"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,6 +257,7 @@ func TestPreCutoverCursorFallbackWhenUpstreamOff(t *testing.T) {
 		OccurredAt: &after,
 		Payload:    strPtr(`{"repo":"demo"}`),
 		Publisher:  "eu.wohlben.qits:qits-projects-service",
+		Keep:       "30d",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -289,11 +299,11 @@ func TestPageByteBudgetSplittingAndOversizedSingleRow(t *testing.T) {
 	big600k := `{"blob":"` + strings.Repeat("a", 600*1024) + `"}`
 	t1 := base.Add(time.Second)
 	t2 := base.Add(2 * time.Second)
-	e1, err := svc.Create(ctx, events.CreateInput{Name: "Big", OccurredAt: &t1, Payload: &big600k, Publisher: "pub"})
+	e1, err := svc.Create(ctx, events.CreateInput{Name: "Big", OccurredAt: &t1, Payload: &big600k, Publisher: "pub", Keep: "30d"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	e2, err := svc.Create(ctx, events.CreateInput{Name: "Big", OccurredAt: &t2, Payload: &big600k, Publisher: "pub"})
+	e2, err := svc.Create(ctx, events.CreateInput{Name: "Big", OccurredAt: &t2, Payload: &big600k, Publisher: "pub", Keep: "30d"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +334,7 @@ func TestPageByteBudgetSplittingAndOversizedSingleRow(t *testing.T) {
 	// Single row larger than 1 MiB must still be returned alone (never deadlocks paging).
 	big1200k := `{"blob":"` + strings.Repeat("b", 1200*1024) + `"}`
 	t3 := base.Add(3 * time.Second)
-	e3, err := svc.Create(ctx, events.CreateInput{Name: "Huge", OccurredAt: &t3, Payload: &big1200k, Publisher: "pub"})
+	e3, err := svc.Create(ctx, events.CreateInput{Name: "Huge", OccurredAt: &t3, Payload: &big1200k, Publisher: "pub", Keep: "30d"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +364,7 @@ func TestConcurrentIdenticalPublishRace(t *testing.T) {
 			defer wg.Done()
 			res, err := svc.Publish(ctx, events.PublishInput{
 				ID: id, Name: "RaceEvent", OccurredAt: &when,
-				Payload: strPtr(`{"n":1}`), Publisher: "pub", Sender: "dev-ci",
+				Payload: strPtr(`{"n":1}`), Publisher: "pub", Sender: "dev-ci", Keep: "30d",
 			})
 			if err != nil {
 				errs <- err
@@ -448,10 +458,10 @@ func TestValidationsQueryParsingChildrenNamesAndDelete(t *testing.T) {
 	// Self-parent rejected on Publish, missing occurredAt rejected.
 	selfID := uuid.NewString()
 	now := time.Now().UTC()
-	if _, err := svc.Publish(ctx, events.PublishInput{ID: selfID, Name: "X", OccurredAt: &now, ParentID: &selfID, Publisher: "pub"}); err == nil {
+	if _, err := svc.Publish(ctx, events.PublishInput{ID: selfID, Name: "X", OccurredAt: &now, ParentID: &selfID, Publisher: "pub", Keep: "30d"}); err == nil {
 		t.Fatal("expected self-parent 400")
 	}
-	if _, err := svc.Publish(ctx, events.PublishInput{ID: selfID, Name: "X", Publisher: "pub"}); err == nil {
+	if _, err := svc.Publish(ctx, events.PublishInput{ID: selfID, Name: "X", Publisher: "pub", Keep: "30d"}); err == nil {
 		t.Fatal("expected missing occurredAt 400")
 	}
 
@@ -505,13 +515,13 @@ func TestValidationsQueryParsingChildrenNamesAndDelete(t *testing.T) {
 
 	// Create parent + child, test ListChildrenOf, Names, Get, Delete (200 & 404), and search/env filters.
 	parent, err := svc.Create(ctx, events.CreateInput{
-		Name: "ParentEv", Environment: strPtr("dev"), Payload: strPtr(`{"k":"needle"}`), Description: strPtr("parent desc"), Publisher: "pub",
+		Name: "ParentEv", Environment: strPtr("dev"), Payload: strPtr(`{"k":"needle"}`), Description: strPtr("parent desc"), Publisher: "pub", Keep: "30d",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	child, err := svc.Create(ctx, events.CreateInput{
-		Name: "ChildEv", Environment: strPtr("dev"), ParentID: &parent.ID, Payload: strPtr(`{"k":"v"}`), Publisher: "pub",
+		Name: "ChildEv", Environment: strPtr("dev"), ParentID: &parent.ID, Payload: strPtr(`{"k":"v"}`), Publisher: "pub", Keep: "30d",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -550,37 +560,17 @@ func TestValidationsQueryParsingChildrenNamesAndDelete(t *testing.T) {
 
 func TestKeepIsStoredShownAndNotComparedOnReplay(t *testing.T) {
 	pool := testkit.Database(t)
-	forever := map[string]bool{"KeptByTheSettings": true}
-	svc := events.NewService(events.Options{Pool: pool, UndeclaredKeep: func(name string) *int32 {
-		if forever[name] {
-			return nil
-		}
-		days := int32(12)
-		return &days
-	}})
+	svc := events.NewService(events.Options{Pool: pool})
 	ctx := context.Background()
 	when := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 
-	for _, tc := range []struct {
-		name     string
-		keep     *string
-		days     string
-		declared bool
-	}{
-		{"Declared", strPtr("10d"), "10", true},
-		{"Declared", strPtr("8d"), "8", true},
-		{"Declared", strPtr("36500d"), "36500", true},
-		{"Declared", strPtr("forever"), "null", true},
-		{"KeptByTheSettings", strPtr("10d"), "10", true},
-		{"KeptByTheSettings", nil, "null", false},
-		{"Undeclared", nil, "12", false},
-	} {
-		put := events.PublishInput{ID: uuid.NewString(), Name: tc.name, OccurredAt: &when, Publisher: "p", Keep: tc.keep}
+	for keep, stored := range map[string]string{"8d": "8", "10d": "10", "36500d": "36500", "forever": "null"} {
+		put := events.PublishInput{ID: uuid.NewString(), Name: "X", OccurredAt: &when, Publisher: "p", Keep: keep}
 		res, err := svc.Publish(ctx, put)
 		if err != nil || res.Outcome != events.OutcomeCreated {
-			t.Fatalf("publish %+v: %+v, %v", tc, res, err)
+			t.Fatalf("publish with keep %s: %+v, %v", keep, res, err)
 		}
-		posted, err := svc.Create(ctx, events.CreateInput{Name: tc.name, Publisher: "p", Keep: tc.keep})
+		posted, err := svc.Create(ctx, events.CreateInput{Name: "X", Publisher: "p", Keep: keep})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -590,22 +580,29 @@ func TestKeepIsStoredShownAndNotComparedOnReplay(t *testing.T) {
 			if err := pool.QueryRow(ctx, "select coalesce(keep_days::text, 'null'), keep_declared from event where id = $1", ev.ID).Scan(&days, &declared); err != nil {
 				t.Fatal(err)
 			}
-			if days != tc.days || declared != tc.declared {
-				t.Errorf("%+v is stored with %s days, declared %v", tc, days, declared)
+			if days != stored || !declared {
+				t.Errorf("keep %s is stored with %s days, declared %v", keep, days, declared)
 			}
-			if got := ev.ToDTO().Keep; fmt.Sprint(deref(got)) != fmt.Sprint(deref(tc.keep)) {
-				t.Errorf("%+v shows keep %v", tc, deref(got))
+			if got := deref(ev.ToDTO().Keep); got != keep {
+				t.Errorf("keep %s is shown as %v", keep, got)
 			}
 		}
 
-		// A replay with another keep, or none, is the same event and changes nothing.
-		for _, other := range []*string{strPtr("99d"), strPtr("forever"), nil} {
-			put.Keep = other
-			res, err := svc.Publish(ctx, put)
-			if err != nil || res.Outcome != events.OutcomeReplayed || fmt.Sprint(deref(res.Event.Keep())) != fmt.Sprint(deref(tc.keep)) {
-				t.Errorf("replay of %+v with keep %v: %+v, %v", tc, deref(other), res, err)
+		// A replay with another keep is the same event and changes nothing.
+		replay := func(want any) {
+			t.Helper()
+			for _, other := range []string{"99d", "forever"} {
+				put.Keep = other
+				res, err := svc.Publish(ctx, put)
+				if err != nil || res.Outcome != events.OutcomeReplayed || deref(res.Event.Keep()) != want {
+					t.Errorf("replay of keep %s with %s: %+v, %v", keep, other, res, err)
+				}
 			}
 		}
+		replay(keep)
+		// Nor does a declared one of an event stored without.
+		testkit.Undeclare(t, pool, put.ID, 30)
+		replay(nil)
 	}
 }
 
@@ -618,12 +615,13 @@ func deref(s *string) any {
 
 func TestKeepIsRefused(t *testing.T) {
 	for value, says := range map[string]string{
+		"":   `keep is required: "forever", or whole days from 8d such as "10d"`,
 		"7d": "at least 8d", "1d": "at least 8d",
 		"36501d": "at most 36500d", "2147483648d": "at most 36500d", "99999999999999999999d": "at most 36500d",
-		"": "whole days", "0d": "whole days", "08d": "whole days", "10": "whole days", "-10d": "whole days",
-		"240h": "whole days", "10.5d": "whole days", " 10d": "whole days", "10d\n": "whole days", "Forever": "whole days",
+		"0d": "whole days", "08d": "whole days", "10": "whole days", "-10d": "whole days",
+		"240h": "whole days", "10.5d": "whole days", " 10d": "whole days", "10d\n": "whole days", "Forever": "whole days", " ": "whole days",
 	} {
-		_, _, err := events.ParseKeep(&value, "keep")
+		_, err := events.ParseKeep(value, "keep")
 		var dom *events.Error
 		if !errors.As(err, &dom) || dom.Status != http.StatusBadRequest || !strings.Contains(dom.Message, says) {
 			t.Errorf("ParseKeep(%q) = %v, want a 400 that says %q", value, err, says)

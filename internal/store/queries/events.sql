@@ -107,11 +107,3 @@ with gone as (
 )
 select count(*) as deleted, coalesce(max(created_at), sqlc.arg(from_time)::timestamptz)::timestamptz as last_time
 from gone;
-
--- name: UndeclaredSince :many
--- Who published events without a declared keep since a time (qits-5391).
-select name, coalesce(publisher, '')::text as publisher, count(*) as events
-from event
-where created_at >= sqlc.arg(since) and not keep_declared
-group by name, publisher
-order by name, publisher;

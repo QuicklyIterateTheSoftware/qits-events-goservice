@@ -21,6 +21,7 @@ const (
 	seededSender        = "qits-ci"
 	sha1Hex             = "0123456789abcdef0123456789abcdef01234567"
 	sha2Hex             = "89abcdef0123456789abcdef0123456789abcdef"
+	seededKeep          = "forever"
 	catchUpPage         = 200
 )
 
@@ -48,6 +49,7 @@ func (s *states) create(name string, occurredAt time.Time, payload, desc, parent
 		Environment: envName,
 		Publisher:   publisherOf(name),
 		Sender:      seededSender,
+		Keep:        seededKeep,
 	})
 	if err != nil {
 		s.t.Fatalf("seed %s: %v", name, err)
@@ -215,10 +217,6 @@ func (s *states) handlers() map[string]func() stateSetup {
 		"no event with the given id": func() stateSetup {
 			return paramsOnly(map[string]any{"eventId": uuid.NewString()})
 		},
-		// Its recording publishes with a declared keep (qits-5391).
-		"no event with the given id, to be kept for good": func() stateSetup {
-			return paramsOnly(map[string]any{"eventId": uuid.NewString()})
-		},
 		"an event with the given id": func() stateSetup {
 			eventID := uuid.NewString()
 			when := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -229,9 +227,12 @@ func (s *states) handlers() map[string]func() stateSetup {
 				Payload:    strPtr(`{"application":"another-application"}`),
 				Publisher:  publishedPublisher,
 				Sender:     seededSender,
+				Keep:       seededKeep,
 			}); err != nil {
 				s.t.Fatal(err)
 			}
+			// Stored before a keep was required (qits-5391): its keep is null.
+			testkit.Undeclare(s.t, s.env.Pool, eventID, 0)
 			return paramsOnly(map[string]any{"eventId": eventID})
 		},
 		"the same event published before": func() stateSetup {
@@ -244,6 +245,7 @@ func (s *states) handlers() map[string]func() stateSetup {
 				Payload:    strPtr(publishedPayload),
 				Publisher:  publishedPublisher,
 				Sender:     seededSender,
+				Keep:       seededKeep,
 			}); err != nil {
 				s.t.Fatal(err)
 			}

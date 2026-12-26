@@ -82,8 +82,8 @@ type Event struct {
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	// KeepDays is how many days after CreatedAt the event is kept, nil for
-	// good. KeepDeclared is false when its publisher declared none and the
-	// days are the fallback.
+	// good. KeepDeclared is false only for an event stored before publishers
+	// had to declare it, whose days are the fallback of that time.
 	KeepDays     *int32
 	KeepDeclared bool
 }

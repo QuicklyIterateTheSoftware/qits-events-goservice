@@ -1,10 +1,8 @@
 package retention_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
@@ -15,7 +13,6 @@ import (
 	"github.com/google/uuid"
 
 	"qits.wohlben.eu/qits-events-goservice/internal/retention"
-	"qits.wohlben.eu/qits-events-goservice/internal/store"
 	"qits.wohlben.eu/qits-events-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 )
@@ -40,7 +37,7 @@ func idAt(t testing.TB, at time.Time) string {
 const forever = 0
 
 // insert stores one undeclared event with the fallback of 30 days, as if it had
-// been stored at createdAt.
+// been stored at createdAt. It is SQL, as the service accepts no such event.
 func insert(t testing.TB, pool *db.Pool, name string, createdAt time.Time) string {
 	t.Helper()
 	return insertKeep(t, pool, name, createdAt, 30, false)
@@ -206,37 +203,6 @@ func TestIndexesAreRebuiltAfterSeveralSmallRuns(t *testing.T) {
 	clock = clock.Add(retention.ReindexEvery)
 	old(4)
 	run(4, false)
-}
-
-func TestRunNamesWhoPublishesWithoutAKeep(t *testing.T) {
-	pool := testkit.Database(t)
-	now := time.Now().UTC()
-	var logged bytes.Buffer
-	p := purger(pool, now, 107, retention.Options{Log: slog.New(slog.NewTextHandler(&logged, nil))})
-	run := func() []store.UndeclaredSinceRow {
-		t.Helper()
-		logged.Reset()
-		res, err := p.Run(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res.Undeclared
-	}
-
-	insertKeep(t, pool, "TargetExecChanged", now.Add(-time.Hour), 10, true)
-	insert(t, pool, "TargetExecChanged", now.Add(-25*time.Hour))
-	if got := run(); len(got) != 0 || !strings.Contains(logged.String(), `without a declared keep" events=0 names=""`) {
-		t.Fatalf("undeclared = %+v, logged %s; want none and a line that says 0", got, &logged)
-	}
-
-	insert(t, pool, "TargetExecChanged", now.Add(-23*time.Hour))
-	insert(t, pool, "TargetExecChanged", now.Add(-time.Hour))
-	insert(t, pool, "BuildFailed", now.Add(-time.Hour))
-	got := run()
-	want := []store.UndeclaredSinceRow{{Name: "BuildFailed", Publisher: "test", Events: 1}, {Name: "TargetExecChanged", Publisher: "test", Events: 2}}
-	if !slices.Equal(got, want) || !strings.Contains(logged.String(), `events=3 names="BuildFailed (test): 1, TargetExecChanged (test): 2"`) {
-		t.Fatalf("undeclared = %+v, logged %s; want %+v", got, &logged, want)
-	}
 }
 
 func TestRunDeletesMoreRowsThanOneBatch(t *testing.T) {

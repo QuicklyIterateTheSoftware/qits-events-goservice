@@ -7,16 +7,14 @@
 // counted from created_at. A declared event has its own time. An undeclared one
 // has that of the newest event of its name if that one is declared, so that the
 // stored events of a name follow as soon as its publisher declares, and else its
-// own, the fallback it was stored with. Nothing younger than events.MinKeepDays
-// is deleted.
+// own, the fallback it was stored with. Undeclared events are those stored before
+// publishers had to declare. Nothing younger than events.MinKeepDays is deleted.
 //
 // After a run that deleted rows it runs a plain VACUUM (ANALYZE) on event. Once
 // a tenth of the rows were deleted since the last rebuild, and at most once a
 // day, it rebuilds every index of event with REINDEX INDEX CONCURRENTLY, one
 // index after the other. It never runs VACUUM FULL or CLUSTER and never rewrites
 // the table: every service reads it.
-//
-// Each run ends with a log line that names who still publishes without a keep.
 package retention
 
 import (
@@ -25,7 +23,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"strings"
 	"sync"
 	"time"
 
@@ -50,8 +47,6 @@ const (
 	ReindexShare = 0.10
 	// ReindexEvery is the least time between two index rebuilds.
 	ReindexEvery = 24 * time.Hour
-	// UndeclaredWindow is how far back a run looks for undeclared events.
-	UndeclaredWindow = 24 * time.Hour
 )
 
 // Options configures a Purger.
@@ -88,8 +83,6 @@ type Result struct {
 	Deleted   int64
 	Vacuumed  bool
 	Reindexed []string
-	// Undeclared are the events of the last UndeclaredWindow without a keep.
-	Undeclared []store.UndeclaredSinceRow
 }
 
 // Purger runs the purge.
@@ -197,8 +190,7 @@ func (p *Purger) run(ctx context.Context) (res Result, err error) {
 	if err != nil {
 		return res, fmt.Errorf("count the rows: %w", err)
 	}
-	q := store.New(conn)
-	names, err := q.PurgeNames(ctx)
+	names, err := store.New(conn).PurgeNames(ctx)
 	if err != nil {
 		return res, fmt.Errorf("list the names: %w", err)
 	}
@@ -231,7 +223,6 @@ func (p *Purger) run(ctx context.Context) (res Result, err error) {
 			p.sinceReindex = 0
 		}
 	}
-	res.Undeclared = p.undeclared(ctx, q)
 	return res, nil
 }
 
@@ -283,25 +274,6 @@ func (p *Purger) purge(ctx context.Context, conn *pgxpool.Conn, name string) (in
 
 func timestamp(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: true}
-}
-
-// undeclared logs who published events without a keep in the last
-// UndeclaredWindow, also when nobody did: qits-events refuses such events only
-// once this names none for a day (qits-5391).
-func (p *Purger) undeclared(ctx context.Context, q *store.Queries) []store.UndeclaredSinceRow {
-	rows, err := q.UndeclaredSince(ctx, timestamp(p.o.Now().Add(-UndeclaredWindow)))
-	if err != nil {
-		p.o.Log.Warn("could not list the events without a declared keep", "error", err)
-		return nil
-	}
-	var total int64
-	names := make([]string, len(rows))
-	for i, r := range rows {
-		total += r.Events
-		names[i] = fmt.Sprintf("%s (%s): %d", r.Name, r.Publisher, r.Events)
-	}
-	p.o.Log.Info("events of the last 24 hours without a declared keep", "events", total, "names", strings.Join(names, ", "))
-	return rows
 }
 
 func (p *Purger) reindexDue() bool {

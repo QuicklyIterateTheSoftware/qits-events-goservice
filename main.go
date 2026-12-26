@@ -83,21 +83,17 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		return err
 	}
 
-	if r := cfg.Retention; r.Enabled() {
-		purger := retention.New(retention.Options{
-			Pool:     pool,
-			Interval: r.Interval,
-			Batch:    r.Batch,
-			Log:      log,
-		})
-		// Stopped when run returns, however it returns, and waited for
-		// before the pool closes.
-		purgeCtx, stopPurge := context.WithCancel(ctx)
-		wait := purger.Start(purgeCtx)
-		defer func() { stopPurge(); wait() }()
-	} else {
-		log.Info("event retention is off: nothing is purged")
-	}
+	purger := retention.New(retention.Options{
+		Pool:     pool,
+		Interval: cfg.Retention.Interval,
+		Batch:    cfg.Retention.Batch,
+		Log:      log,
+	})
+	// Stopped when run returns, however it returns, and waited for before the
+	// pool closes.
+	purgeCtx, stopPurge := context.WithCancel(ctx)
+	wait := purger.Start(purgeCtx)
+	defer func() { stopPurge(); wait() }()
 
 	hub := stream.NewHub(stream.Options{
 		MaxPendingBytes:      cfg.Stream.MaxPendingBytes,
@@ -110,11 +106,10 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	}
 
 	svc := events.NewService(events.Options{
-		Pool:           pool,
-		StoredSettle:   cfg.StoredSettle,
-		CutoverBefore:  cfg.CutoverBefore,
-		UndeclaredKeep: cfg.Retention.UndeclaredKeep,
-		Log:            log,
+		Pool:          pool,
+		StoredSettle:  cfg.StoredSettle,
+		CutoverBefore: cfg.CutoverBefore,
+		Log:           log,
 	})
 	svc.OnCreated(hub.Publish)
 	if certificate != nil {

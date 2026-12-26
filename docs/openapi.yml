@@ -10,6 +10,7 @@ components:
       required:
       - name
       - publisher
+      - keep
       properties:
         name:
           type: string
@@ -30,9 +31,8 @@ components:
         keep:
           description: "How long the event is kept after it was stored: `forever`, or whole
             days from 8d to 36500d. Every event of a name should say the same. The first
-            stored value stays when the event is published again. Without it the settings of
-            qits-events decide."
-          type: [string, "null"]
+            stored value stays when the event is published again."
+          type: string
           pattern: ^(forever|[1-9][0-9]*d)$
     ErrorMessage:
       type: object
@@ -73,7 +73,8 @@ components:
           type: [string, "null"]
         keep:
           description: "How long the event is kept after createdAt, as its publisher declared
-            it: `forever`, or whole days such as `10d`. Null when it declared nothing."
+            it: `forever`, or whole days such as `10d`. Null for an event stored before
+            publishers had to declare it."
           type: [string, "null"]
     Instant:
       type: string
@@ -88,6 +89,7 @@ components:
       - name
       - occurredAt
       - publisher
+      - keep
       properties:
         name:
           type: string
@@ -112,9 +114,8 @@ components:
         keep:
           description: "How long the event is kept after it was stored: `forever`, or whole
             days from 8d to 36500d. Every event of a name should say the same. The first
-            stored value stays when the event is published again. Without it the settings of
-            qits-events decide."
-          type: [string, "null"]
+            stored value stays when the event is published again."
+          type: string
           pattern: ^(forever|[1-9][0-9]*d)$
     Response:
       type: object

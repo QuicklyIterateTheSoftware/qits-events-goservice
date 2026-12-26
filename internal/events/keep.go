@@ -16,39 +16,36 @@ const (
 	// MaxKeepDays (100 years) is far beyond any use, and far within an int4
 	// and the arithmetic of timestamps. Longer means forever.
 	MaxKeepDays = 36500
-	// DefaultKeepDays is the time of an undeclared event no setting names, as
-	// is the default of the column keep_days.
-	DefaultKeepDays = 30
 )
 
 var keepPattern = regexp.MustCompile(`^(?:forever|([1-9][0-9]*)d)$`)
 
-// ParseKeep reads the keep a publisher declared: the days, nil for good, and
-// whether it declared any.
-func ParseKeep(value *string, field string) (days *int32, declared bool, err error) {
-	if value == nil {
-		return nil, false, nil
+// ParseKeep reads the keep a publisher declares: the days, nil for good.
+func ParseKeep(value, field string) (days *int32, err error) {
+	if value == "" {
+		return nil, BadRequest(fmt.Sprintf(`%s is required: "forever", or whole days from %dd such as "10d"`, field, MinKeepDays))
 	}
-	m := keepPattern.FindStringSubmatch(*value)
+	m := keepPattern.FindStringSubmatch(value)
 	if m == nil {
-		return nil, false, BadRequest(field + ` must be "forever" or whole days such as "10d"`)
+		return nil, BadRequest(field + ` must be "forever" or whole days such as "10d"`)
 	}
 	if m[1] == "" {
-		return nil, true, nil
+		return nil, nil
 	}
 	// An error is a number beyond int32, which is above the maximum too.
 	n, err := strconv.ParseInt(m[1], 10, 32)
 	if err != nil || n > MaxKeepDays {
-		return nil, false, BadRequest(fmt.Sprintf(`%s must be at most %dd, or "forever"`, field, MaxKeepDays))
+		return nil, BadRequest(fmt.Sprintf(`%s must be at most %dd, or "forever"`, field, MaxKeepDays))
 	}
 	if n < MinKeepDays {
-		return nil, false, BadRequest(fmt.Sprintf("%s must be at least %dd", field, MinKeepDays))
+		return nil, BadRequest(fmt.Sprintf("%s must be at least %dd", field, MinKeepDays))
 	}
 	d := int32(n)
-	return &d, true, nil
+	return &d, nil
 }
 
-// Keep is the keep the event's publisher declared, nil when it declared none.
+// Keep is the keep the event's publisher declared, nil for an event stored
+// before publishers had to declare it (qits-5391).
 func (e Event) Keep() *string {
 	if !e.KeepDeclared {
 		return nil
@@ -58,14 +55,4 @@ func (e Event) Keep() *string {
 		keep = fmt.Sprintf("%dd", *e.KeepDays)
 	}
 	return &keep
-}
-
-// keepOf is ParseKeep, with the settings' time for an event of name that
-// declares none.
-func (s *Service) keepOf(name string, value *string) (days *int32, declared bool, err error) {
-	days, declared, err = ParseKeep(value, "keep")
-	if err == nil && !declared {
-		days = s.undeclaredKeep(name)
-	}
-	return days, declared, err
 }

@@ -137,8 +137,6 @@ type Options struct {
 	StoredSettle time.Duration
 	StreamOpts   stream.Options
 	Now          func() time.Time
-	// UndeclaredKeep is events.Options.UndeclaredKeep.
-	UndeclaredKeep func(name string) *int32
 }
 
 // Env is a running in-process test instance of qits-events-goservice.
@@ -167,11 +165,10 @@ func Start(t testing.TB, opts Options) *Env {
 	t.Cleanup(hub.Close)
 
 	svc := events.NewService(events.Options{
-		Pool:           pool,
-		StoredSettle:   opts.StoredSettle,
-		UndeclaredKeep: opts.UndeclaredKeep,
-		Now:            opts.Now,
-		Log:            log,
+		Pool:         pool,
+		StoredSettle: opts.StoredSettle,
+		Now:          opts.Now,
+		Log:          log,
 	})
 	svc.OnCreated(hub.Publish)
 
@@ -203,6 +200,18 @@ func Start(t testing.TB, opts Options) *Env {
 		Service: svc,
 		Hub:     hub,
 		Handler: h,
+	}
+}
+
+// Undeclare makes the event with id one that was stored before publishers had to
+// declare a keep (qits-5391), with the fallback of days it got then, 0 for good.
+// The service stores no such event any more.
+func Undeclare(t testing.TB, pool *db.Pool, id string, days int) {
+	t.Helper()
+	tag, err := pool.Exec(context.Background(),
+		"update event set keep_declared = false, keep_days = nullif($2::int, 0) where id = $1", id, days)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("undeclare %s: %d rows, %v", id, tag.RowsAffected(), err)
 	}
 }
 

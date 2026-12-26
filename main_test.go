@@ -75,7 +75,7 @@ func TestRunLifecycle(t *testing.T) {
 	// Publish and read an event with a real RS256 bearer.
 	bearer := idp.Mint(t, []string{"qits:system"}, map[string]any{"sub": "qits-ci"})
 	req, _ := http.NewRequest(http.MethodPut, base+"/events/api/events/00000000-0000-4000-8000-000000000099",
-		strings.NewReader(`{"name":"TestStarted","occurredAt":"2026-01-01T00:00:00Z","payload":"{\"ok\":true}","publisher":"qits-events-goservice"}`))
+		strings.NewReader(`{"name":"TestStarted","occurredAt":"2026-01-01T00:00:00Z","payload":"{\"ok\":true}","publisher":"qits-events-goservice","keep":"30d"}`))
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)

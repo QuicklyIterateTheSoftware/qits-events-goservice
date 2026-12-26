@@ -40,7 +40,7 @@ func TestAuthRolesContentLengthAndHealth(t *testing.T) {
 
 	// Agent cannot PUT (qits:system only) or POST (admin/desk only).
 	id := uuid.NewString()
-	putBody := `{"name":"BuildSuccessful","occurredAt":"2026-12-10T10:00:00Z","payload":"{}","publisher":"eu.wohlben.qits:qits-ci-service"}`
+	putBody := `{"name":"BuildSuccessful","occurredAt":"2026-12-10T10:00:00Z","payload":"{}","publisher":"eu.wohlben.qits:qits-ci-service","keep":"30d"}`
 	res, _ = env.Request(t, "PUT", "/events/api/events/"+id, agentTok, putBody)
 	if res.StatusCode != 403 {
 		t.Fatalf("agent PUT: got %d, want 403", res.StatusCode)
@@ -79,7 +79,7 @@ func TestAuthRolesContentLengthAndHealth(t *testing.T) {
 	}
 
 	// Admin POST & DELETE.
-	res, body = env.Request(t, "POST", "/events/api/events", adminTok, `{"name":"Note","publisher":"ui"}`)
+	res, body = env.Request(t, "POST", "/events/api/events", adminTok, `{"name":"Note","publisher":"ui","keep":"30d"}`)
 	if res.StatusCode != 200 {
 		t.Fatalf("admin POST: %d %s", res.StatusCode, body)
 	}
@@ -129,13 +129,13 @@ func TestAllRoutesAndErrorResponses(t *testing.T) {
 	}
 
 	// Create parent + child via POST, including bad JSON / empty body / bad occurredAt / validation 400.
-	for _, bad := range []string{"", "{bad", `{"name":"X","occurredAt":"not-a-date","publisher":"p"}`, `{"name":"","publisher":"p"}`} {
+	for _, bad := range []string{"", "{bad", `{"name":"X","occurredAt":"not-a-date","publisher":"p","keep":"30d"}`, `{"name":"","publisher":"p","keep":"30d"}`} {
 		res, _ = env.Request(t, "POST", "/events/api/events", adminTok, bad)
 		if res.StatusCode != 400 {
 			t.Fatalf("POST %q got %d, want 400", bad, res.StatusCode)
 		}
 	}
-	res, body = env.Request(t, "POST", "/events/api/events", adminTok, `{"name":"RootEvent","occurredAt":"2026-12-10T10:00:00Z","publisher":"ui"}`)
+	res, body = env.Request(t, "POST", "/events/api/events", adminTok, `{"name":"RootEvent","occurredAt":"2026-12-10T10:00:00Z","publisher":"ui","keep":"30d"}`)
 	if res.StatusCode != 200 {
 		t.Fatalf("POST root: %d %s", res.StatusCode, body)
 	}
@@ -146,7 +146,7 @@ func TestAllRoutesAndErrorResponses(t *testing.T) {
 	}
 	_ = json.Unmarshal([]byte(body), &rootResp)
 
-	res, body = env.Request(t, "POST", "/events/api/events", adminTok, `{"name":"ChildEvent","parentId":"`+rootResp.Event.ID+`","publisher":"ui"}`)
+	res, body = env.Request(t, "POST", "/events/api/events", adminTok, `{"name":"ChildEvent","parentId":"`+rootResp.Event.ID+`","publisher":"ui","keep":"30d"}`)
 	if res.StatusCode != 200 {
 		t.Fatalf("POST child: %d %s", res.StatusCode, body)
 	}
@@ -187,13 +187,13 @@ func TestAllRoutesAndErrorResponses(t *testing.T) {
 
 	// PUT bad JSON, bad occurredAt, 201 create, 200 replay, 403 different sender (checked before 400!), 400 same sender mismatch.
 	pubID := uuid.NewString()
-	for _, bad := range []string{"", "{bad", `{"name":"X","occurredAt":"bad","publisher":"p"}`} {
+	for _, bad := range []string{"", "{bad", `{"name":"X","occurredAt":"bad","publisher":"p","keep":"30d"}`} {
 		res, _ = env.Request(t, "PUT", "/events/api/events/"+pubID, sysTok, bad)
 		if res.StatusCode != 400 {
 			t.Fatalf("PUT %q got %d, want 400", bad, res.StatusCode)
 		}
 	}
-	goodPut := `{"name":"Deployed","occurredAt":"2026-12-10T10:00:00Z","payload":"{\"v\":1}","publisher":"eu.wohlben.qits:qits-ci-service"}`
+	goodPut := `{"name":"Deployed","occurredAt":"2026-12-10T10:00:00Z","payload":"{\"v\":1}","publisher":"eu.wohlben.qits:qits-ci-service","keep":"30d"}`
 	res, _ = env.Request(t, "PUT", "/events/api/events/"+pubID, sysTok, goodPut)
 	if res.StatusCode != 201 {
 		t.Fatalf("PUT create: %d", res.StatusCode)
@@ -202,7 +202,7 @@ func TestAllRoutesAndErrorResponses(t *testing.T) {
 	if res.StatusCode != 200 {
 		t.Fatalf("PUT replay: got %d, want 200", res.StatusCode)
 	}
-	diffPut := `{"name":"Deployed","occurredAt":"2026-12-10T10:00:00Z","payload":"{\"v\":2}","publisher":"eu.wohlben.qits:qits-ci-service"}`
+	diffPut := `{"name":"Deployed","occurredAt":"2026-12-10T10:00:00Z","payload":"{\"v\":2}","publisher":"eu.wohlben.qits:qits-ci-service","keep":"30d"}`
 	res, _ = env.Request(t, "PUT", "/events/api/events/"+pubID, otherSysTok, diffPut)
 	if res.StatusCode != 403 {
 		t.Fatalf("PUT wrong sender: got %d, want 403", res.StatusCode)
@@ -212,8 +212,18 @@ func TestAllRoutesAndErrorResponses(t *testing.T) {
 		t.Fatalf("PUT same sender mismatch: got %d, want 400", res.StatusCode)
 	}
 
-	// keep: refused below 8 days on both doors, accepted as null, shown when declared,
-	// and another keep is still a replay.
+	// keep: required and at least 8 days on both doors, shown when declared, and another
+	// keep is still a replay.
+	const wanted = `{"message":"keep is required: \"forever\", or whole days from 8d such as \"10d\""}`
+	const noKeep = `{"name":"Kept","occurredAt":"2026-12-10T10:00:00Z","publisher":"p"}`
+	for _, tc := range []struct{ method, path, token string }{
+		{"PUT", "/" + uuid.NewString(), sysTok}, {"POST", "", adminTok},
+	} {
+		res, body = env.Request(t, tc.method, "/events/api/events"+tc.path, tc.token, noKeep)
+		if res.StatusCode != 400 || body != wanted {
+			t.Fatalf("%s without keep: got %d %s, want 400 %s", tc.method, res.StatusCode, body, wanted)
+		}
+	}
 	const keepBody = `{"name":"Kept","occurredAt":"2026-12-10T10:00:00Z","publisher":"p","keep":%s}`
 	keepID := uuid.NewString()
 	for _, tc := range []struct {
@@ -226,7 +236,10 @@ func TestAllRoutesAndErrorResponses(t *testing.T) {
 		{"PUT", "/" + keepID, sysTok, `10`, 400, "invalid JSON"},
 		{"PUT", "/" + keepID, sysTok, `"10d"`, 201, `"keep":"10d"`},
 		{"PUT", "/" + keepID, sysTok, `"forever"`, 200, `"keep":"10d"`},
-		{"PUT", "/" + uuid.NewString(), sysTok, `null`, 201, `"keep":null`},
+		{"PUT", "/" + keepID, sysTok, `null`, 400, wanted},
+		{"PUT", "/" + uuid.NewString(), sysTok, `""`, 400, wanted},
+		{"POST", "", adminTok, `null`, 400, wanted},
+		{"POST", "", adminTok, `""`, 400, wanted},
 		{"POST", "", adminTok, `"7d"`, 400, "keep must be at least 8d"},
 		{"POST", "", adminTok, `"forever"`, 200, `"keep":"forever"`},
 	} {
@@ -234,6 +247,13 @@ func TestAllRoutesAndErrorResponses(t *testing.T) {
 		if res.StatusCode != tc.status || !strings.Contains(body, tc.says) {
 			t.Fatalf("%s with keep %s: got %d %s, want %d with %s", tc.method, tc.keep, res.StatusCode, body, tc.status, tc.says)
 		}
+	}
+
+	// An event stored before keep was required is shown with null.
+	testkit.Undeclare(t, env.Pool, keepID, 30)
+	res, body = env.Request(t, "GET", "/events/api/events/"+keepID, adminTok, "")
+	if res.StatusCode != 200 || !strings.Contains(body, `"keep":null`) {
+		t.Fatalf("GET an undeclared event: %d %s", res.StatusCode, body)
 	}
 
 	// DELETE missing -> 404.

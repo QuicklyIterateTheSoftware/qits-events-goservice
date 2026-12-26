@@ -5,5 +5,4 @@ const (
 	PurgeNames       = purgeNames
 	NewestKeepOfName = newestKeepOfName
 	PurgeBatchOfName = purgeBatchOfName
-	UndeclaredSince  = undeclaredSince
 )

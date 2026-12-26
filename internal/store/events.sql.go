@@ -450,38 +450,3 @@ func (q *Queries) RowsByIDsOccurredDesc(ctx context.Context, dollar_1 []string) 
 	}
 	return items, nil
 }
-
-const undeclaredSince = `-- name: UndeclaredSince :many
-select name, coalesce(publisher, '')::text as publisher, count(*) as events
-from event
-where created_at >= $1 and not keep_declared
-group by name, publisher
-order by name, publisher
-`
-
-type UndeclaredSinceRow struct {
-	Name      string
-	Publisher string
-	Events    int64
-}
-
-// Who published events without a declared keep since a time (qits-5391).
-func (q *Queries) UndeclaredSince(ctx context.Context, since pgtype.Timestamptz) ([]UndeclaredSinceRow, error) {
-	rows, err := q.db.Query(ctx, undeclaredSince, since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []UndeclaredSinceRow
-	for rows.Next() {
-		var i UndeclaredSinceRow
-		if err := rows.Scan(&i.Name, &i.Publisher, &i.Events); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
