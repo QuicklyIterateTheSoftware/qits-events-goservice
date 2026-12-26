@@ -185,6 +185,56 @@ func (q *Queries) ListChildrenOf(ctx context.Context, arg ListChildrenOfParams) 
 	return items, nil
 }
 
+const purgeBatchExcept = `-- name: PurgeBatchExcept :execrows
+delete from event where id in (
+    select old.id from event old
+    where old.created_at < $1 and old.name <> all($2::text[])
+    order by old.created_at
+    limit $3
+)
+`
+
+type PurgeBatchExceptParams struct {
+	Cutoff    pgtype.Timestamptz
+	Excluded  []string
+	BatchSize int32
+}
+
+// Retention (qits-5384), the default class: one batch of the oldest events
+// stored before the cutoff whose name is neither kept nor overridden.
+func (q *Queries) PurgeBatchExcept(ctx context.Context, arg PurgeBatchExceptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeBatchExcept, arg.Cutoff, arg.Excluded, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const purgeBatchOfName = `-- name: PurgeBatchOfName :execrows
+delete from event where id in (
+    select old.id from event old
+    where old.created_at < $1 and old.name = $2
+    order by old.created_at
+    limit $3
+)
+`
+
+type PurgeBatchOfNameParams struct {
+	Cutoff    pgtype.Timestamptz
+	Name      string
+	BatchSize int32
+}
+
+// Retention (qits-5384), an override class: one batch of the oldest events of
+// one name stored before that name's cutoff.
+func (q *Queries) PurgeBatchOfName(ctx context.Context, arg PurgeBatchOfNameParams) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeBatchOfName, arg.Cutoff, arg.Name, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const rowsByIDsCreatedAsc = `-- name: RowsByIDsCreatedAsc :many
 select id, name, occurred_at, payload, description, parent_id, environment,
        publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at

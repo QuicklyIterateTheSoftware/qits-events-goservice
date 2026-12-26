@@ -28,8 +28,12 @@ type Options struct {
 	Pool          *db.Pool
 	StoredSettle  time.Duration
 	CutoverBefore time.Time
-	Now           func() time.Time
-	Log           *slog.Logger
+	// ShortestRetention is the shortest retention in force (qits-5384): an
+	// unknown stored-order cursor whose UUIDv7 is older than it was purged.
+	// Zero when the purge is off.
+	ShortestRetention time.Duration
+	Now               func() time.Time
+	Log               *slog.Logger
 }
 
 // Service owns every read and write operation of the event log.
@@ -38,6 +42,7 @@ type Service struct {
 	repo          *Repository
 	storedSettle  time.Duration
 	cutoverBefore time.Time
+	shortest      time.Duration
 	now           func() time.Time
 	log           *slog.Logger
 
@@ -60,6 +65,7 @@ func NewService(o Options) *Service {
 		repo:          NewRepository(o.Pool),
 		storedSettle:  o.StoredSettle,
 		cutoverBefore: o.CutoverBefore.UTC(),
+		shortest:      o.ShortestRetention,
 		now:           now,
 		log:           log,
 	}
@@ -376,6 +382,17 @@ func (s *Service) ListWithSettle(ctx context.Context, query Query, settledBefore
 			// Every row in Go's DB was stored after cutover, so resume from
 			// the start of Go's DB instead of 400.
 			query.Cursor = nil
+		} else if at, ok := purgedCursorTime(query.Cursor.ID, s.shortest, s.now()); ok {
+			// The cursor's row was purged by retention (qits-5384). Resume
+			// just before the time its UUIDv7 carries rather than from the
+			// start of the log, so that a listener that also reads a kept
+			// name does not get all its old kept events again. The id time
+			// is the publisher's clock when it minted the id, created_at is
+			// ours when we stored it; the 5-minute margin covers clock skew
+			// and outbox delay between the two, at the price of a few
+			// replayed events the listener already saw. With an empty ID the
+			// (created_at, id) > (At, "") comparison includes every row at At.
+			query.Cursor = &Cursor{At: AtStoredPrecision(at.Add(-PurgedCursorMargin)), Resolved: true}
 		} else {
 			return Page{}, BadRequest("cursor names no event in the log: " + query.Cursor.ID)
 		}
@@ -514,8 +531,31 @@ func isPreCutoverID(id string, cutover time.Time) bool {
 	if u.Version() != 7 {
 		return true
 	}
+	return uuidV7Time(u).Before(cutover)
+}
+
+// PurgedCursorMargin is how far before its UUIDv7 time a purged stored-order
+// cursor resumes.
+const PurgedCursorMargin = 5 * time.Minute
+
+// purgedCursorTime reports the embedded time of id when id is a UUIDv7 older
+// than now minus the shortest retention in force, i.e. a cursor whose row the
+// purge may have removed. A zero shortest (purge off) disables the rule.
+func purgedCursorTime(id string, shortest time.Duration, now time.Time) (time.Time, bool) {
+	if shortest <= 0 {
+		return time.Time{}, false
+	}
+	u, err := uuid.Parse(id)
+	if err != nil || u.Version() != 7 {
+		return time.Time{}, false
+	}
+	at := uuidV7Time(u)
+	return at, at.Before(now.Add(-shortest))
+}
+
+func uuidV7Time(u uuid.UUID) time.Time {
 	ms := int64(u[0])<<40 | int64(u[1])<<32 | int64(u[2])<<24 | int64(u[3])<<16 | int64(u[4])<<8 | int64(u[5])
-	return time.UnixMilli(ms).UTC().Before(cutover)
+	return time.UnixMilli(ms).UTC()
 }
 
 func causeOf(id string, parentID *string) (*string, error) {

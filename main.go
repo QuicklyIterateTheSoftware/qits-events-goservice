@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-events-goservice/internal/config"
 	"qits.wohlben.eu/qits-events-goservice/internal/events"
 	"qits.wohlben.eu/qits-events-goservice/internal/ingress"
+	"qits.wohlben.eu/qits-events-goservice/internal/retention"
 	"qits.wohlben.eu/qits-events-goservice/internal/stream"
 	"qits.wohlben.eu/qits-events-goservice/migrations"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
@@ -82,6 +83,25 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		return err
 	}
 
+	if r := cfg.Retention; r.Enabled() {
+		purger := retention.New(retention.Options{
+			Pool:      pool,
+			Default:   r.Default,
+			Overrides: r.Overrides,
+			Keep:      r.Keep,
+			Interval:  r.Interval,
+			Batch:     r.Batch,
+			Log:       log,
+		})
+		// Stopped when run returns, however it returns, and waited for
+		// before the pool closes.
+		purgeCtx, stopPurge := context.WithCancel(ctx)
+		wait := purger.Start(purgeCtx)
+		defer func() { stopPurge(); wait() }()
+	} else {
+		log.Info("event retention is off: nothing is purged")
+	}
+
 	hub := stream.NewHub(stream.Options{
 		MaxPendingBytes:      cfg.Stream.MaxPendingBytes,
 		MaxTotalPendingBytes: cfg.Stream.MaxTotalPendingBytes,
@@ -93,10 +113,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	}
 
 	svc := events.NewService(events.Options{
-		Pool:          pool,
-		StoredSettle:  cfg.StoredSettle,
-		CutoverBefore: cfg.CutoverBefore,
-		Log:           log,
+		Pool:              pool,
+		StoredSettle:      cfg.StoredSettle,
+		CutoverBefore:     cfg.CutoverBefore,
+		ShortestRetention: cfg.Retention.Shortest(),
+		Log:               log,
 	})
 	svc.OnCreated(hub.Publish)
 	if certificate != nil {

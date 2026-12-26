@@ -137,6 +137,8 @@ type Options struct {
 	StoredSettle time.Duration
 	StreamOpts   stream.Options
 	Now          func() time.Time
+	// ShortestRetention is events.Options.ShortestRetention.
+	ShortestRetention time.Duration
 }
 
 // Env is a running in-process test instance of qits-events-goservice.
@@ -165,10 +167,11 @@ func Start(t testing.TB, opts Options) *Env {
 	t.Cleanup(hub.Close)
 
 	svc := events.NewService(events.Options{
-		Pool:         pool,
-		StoredSettle: opts.StoredSettle,
-		Now:          opts.Now,
-		Log:          log,
+		Pool:              pool,
+		StoredSettle:      opts.StoredSettle,
+		ShortestRetention: opts.ShortestRetention,
+		Now:               opts.Now,
+		Log:               log,
 	})
 	svc.OnCreated(hub.Publish)
 

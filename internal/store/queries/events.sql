@@ -48,3 +48,23 @@ select id, name, occurred_at, payload, description, parent_id, environment,
 from event
 where id = any($1::text[])
 order by created_at asc, id asc;
+
+-- name: PurgeBatchExcept :execrows
+-- Retention (qits-5384), the default class: one batch of the oldest events
+-- stored before the cutoff whose name is neither kept nor overridden.
+delete from event where id in (
+    select old.id from event old
+    where old.created_at < sqlc.arg(cutoff) and old.name <> all(sqlc.arg(excluded)::text[])
+    order by old.created_at
+    limit sqlc.arg(batch_size)
+);
+
+-- name: PurgeBatchOfName :execrows
+-- Retention (qits-5384), an override class: one batch of the oldest events of
+-- one name stored before that name's cutoff.
+delete from event where id in (
+    select old.id from event old
+    where old.created_at < sqlc.arg(cutoff) and old.name = sqlc.arg(name)
+    order by old.created_at
+    limit sqlc.arg(batch_size)
+);
