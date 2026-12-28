@@ -10,9 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
 	"qits.wohlben.eu/qits-events-goservice/internal/config"
+	"qits.wohlben.eu/qits-events-goservice/internal/publishrate"
 	"qits.wohlben.eu/qits-events-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
+	"qits.wohlben.eu/qits-integrations-golib/telemetry"
 )
 
 func TestMain(m *testing.M) { testkit.Main(m) }
@@ -37,6 +43,29 @@ func TestRunLifecycle(t *testing.T) {
 	t.Setenv("QITS_IDP_ISSUER", idp.URL)
 	t.Setenv("QITS_IDP_JWKS_URI", idp.URL+"/jwks")
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+
+	setupTelemetry = func(context.Context, telemetry.Options) (func(context.Context) error, error) {
+		return nil, telemetry.ErrNoEndpoint
+	}
+	t.Cleanup(func() { setupTelemetry = telemetry.Setup })
+	reader := sdkmetric.NewManualReader()
+	global := otel.GetMeterProvider()
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	t.Cleanup(func() { otel.SetMeterProvider(global) })
+	exports := func(metric string) bool {
+		var rm metricdata.ResourceMetrics
+		if err := reader.Collect(context.Background(), &rm); err != nil {
+			t.Fatal(err)
+		}
+		for _, sm := range rm.ScopeMetrics {
+			for _, m := range sm.Metrics {
+				if m.Name == metric {
+					return true
+				}
+			}
+		}
+		return false
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -98,6 +127,10 @@ func TestRunLifecycle(t *testing.T) {
 		t.Fatalf("GET status = %d, want 200", getRes.StatusCode)
 	}
 
+	if !exports(publishrate.MetricRateMax) || !exports(publishrate.MetricRate) {
+		t.Error("the publish rates are not exported")
+	}
+
 	cancel()
 	select {
 	case err := <-errCh:
@@ -106,6 +139,9 @@ func TestRunLifecycle(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for graceful shutdown")
+	}
+	if exports(publishrate.MetricRateMax) {
+		t.Error("the publish rates are read after the pool closed")
 	}
 }
 

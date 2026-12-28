@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -237,6 +238,150 @@ func TestPagingBudgetStoredOrderAndProjectNamesWidening(t *testing.T) {
 	}
 	if len(p2.Events) != 1 || p2.NextCursor != nil {
 		t.Fatalf("expected 1 remaining big event with nil cursor, got %d cursor=%v", len(p2.Events), p2.NextCursor)
+	}
+}
+
+// The filter projectid finds the events of a project whichever of "projectId"
+// and "projectSlug" they have, and answers an id as it answers a slug (qits-5439).
+func TestTheProjectFilterFindsEitherKey(t *testing.T) {
+	pool := testkit.Database(t)
+	base := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	svc := events.NewService(events.Options{Pool: pool, Now: func() time.Time { return base }})
+	ctx := context.Background()
+
+	const (
+		mine, other, created = "0a000000-0000-7000-8000-000000000001", "0a000000-0000-7000-8000-000000000002", "0a000000-0000-7000-8000-000000000003"
+		stranger             = "0a000000-0000-7000-8000-000000000004"
+	)
+	label := map[string]string{} // event id -> label
+	n := 0
+	put := func(name, as, payload string) {
+		t.Helper()
+		n++
+		at := base.Add(time.Duration(n) * time.Second)
+		ev, err := svc.Create(ctx, events.CreateInput{Name: name, OccurredAt: &at, Payload: &payload, Publisher: "p", Keep: "30d"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		label[ev.ID] = as
+	}
+	const state = "ReleaseRequestStateChanged"
+	put("ProjectCreated", "mine made", `{"projectId":"`+mine+`","slug":"my_old"}`)
+	put("ProjectChanged", "mine renamed", `{"projectId":"`+mine+`","slug":"mine"}`)
+	put("ProjectChanged", "other", `{"projectId":"`+other+`","slug":"other"}`)
+	put("ProjectCreated", "created", `{"projectId":"`+created+`","slug":"created"}`)
+
+	put(state, "by id", `{"projectId":"`+mine+`","repoName":"r","state":"FINALIZED"}`)
+	put(state, "slug in projectId", `{"projectId":"mine","repoName":"r","state":"RELEASED"}`)
+	put(state, "by projectSlug", `{"projectSlug":"mine","repoName":"r","state":"FINALIZED"}`)
+	put(state, "both", `{"projectId":"`+mine+`","projectSlug":"mine","repoName":"r","state":"RELEASED"}`)
+	put("Work", "nested", `{"entities":[{"projectSlug":"Mine"}]}`)
+	put("Work", "old slug", `{"projectSlug":"my_old"}`)
+
+	put(state, "other by projectSlug", `{"projectSlug":"other","repoName":"r","state":"FINALIZED"}`)
+	put(state, "other both", `{"projectId":"`+other+`","projectSlug":"other","repoName":"r","state":"FINALIZED"}`)
+	put("Work", "slug that starts alike", `{"projectSlug":"mine-too"}`)
+	put("Work", "slug with a letter for the _", `{"projectSlug":"myxold"}`)
+	put("Work", "my slug under another key", `{"repoName":"mine","slug":"mine","upstreamProjectSlug":"mine"}`)
+	put("Work", "created by projectSlug", `{"projectSlug":"created"}`)
+	put("Work", "created by id", `{"projectId":"`+created+`"}`)
+	put("Work", "unknown by projectSlug", `{"projectSlug":"unknown"}`)
+	put("Work", "unknown in projectId", `{"projectId":"unknown"}`)
+	put("Work", "stranger", `{"projectId":"`+stranger+`"}`)
+
+	read := func(name, limit, order string, attrs ...string) []string {
+		t.Helper()
+		q, err := events.ParseQuery(name, "", "", "", limit, attrs, order, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		settled := base.Add(time.Hour)
+		page, err := svc.ListWithSettle(ctx, q, &settled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, ev := range page.Events {
+			got = append(got, label[ev.ID])
+		}
+		return got
+	}
+	all := []string{"old slug", "nested", "both", "by projectSlug", "slug in projectId", "by id", "mine renamed", "mine made"}
+	for _, tc := range []struct {
+		asked string
+		want  []string
+	}{
+		{"projectid=mine", all},
+		{"projectid=" + mine, all},
+		{"projectid=my_old", all},
+		{"projectId=MINE", all},
+		{"PROJECTID=" + strings.ToUpper(mine), all},
+		{"projectid=created", []string{"created by id", "created by projectSlug", "created"}},
+		{"projectid=" + created, []string{"created by id", "created by projectSlug", "created"}},
+		{"projectid=unknown", []string{"unknown in projectId", "unknown by projectSlug"}},
+		{"projectid=" + stranger, []string{"stranger"}},
+		{"projectid=nobody", []string{}},
+		{"projectid=m%", []string{}},
+		{`projectid=mine\`, []string{}},
+		// A key of its own, as before: only the literal key and value.
+		{"projectslug=mine", []string{"nested", "both", "by projectSlug"}},
+		{"projectSlug=" + mine, []string{}},
+	} {
+		if got := read("", "", "desc", tc.asked); !slices.Equal(got, tc.want) {
+			t.Errorf("attr=%s finds %q, want %q", tc.asked, got, tc.want)
+		}
+		// As a set: all were stored at one instant.
+		got, want := read("", "", "stored", tc.asked), slices.Clone(tc.want)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("attr=%s finds %q in stored order, want %q", tc.asked, got, want)
+		}
+	}
+
+	// The checkout daemon: the newest finalized release of a repository.
+	for _, project := range []string{"mine", mine} {
+		got := read(state, "1", "desc", "reponame=r", "state=finalized", "projectid="+project)
+		if !slices.Equal(got, []string{"by projectSlug"}) {
+			t.Errorf("the newest finalized release of %s is %q", project, got)
+		}
+	}
+}
+
+// Each pattern costs time on every stored event.
+func TestPatternsAreDistinct(t *testing.T) {
+	f := events.AttrFilter{Key: "projectid", Values: []string{"a", "B", "b", "id"}, Slugs: []string{"a", "b"}}
+	want := []string{`%"projectid":"a"%`, `%"projectid":"b"%`, `%"projectid":"id"%`, `%"projectslug":"a"%`, `%"projectslug":"b"%`}
+	if got := f.Patterns(); !slices.Equal(got, want) {
+		t.Errorf("patterns %q, want %q", got, want)
+	}
+}
+
+func TestTheSearchTakesItsTextLiterally(t *testing.T) {
+	pool := testkit.Database(t)
+	svc := events.NewService(events.Options{Pool: pool})
+	ctx := context.Background()
+	payloads := []string{`{"k":"100% a_b!"}`, `{"k":"1000 axb!"}`, `{"k":"c\\d"}`, `{"k":"cd"}`}
+	for i := range payloads {
+		if _, err := svc.Create(ctx, events.CreateInput{Name: "E", Payload: &payloads[i], Publisher: "p", Keep: "30d"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct{ q, attr, want string }{
+		{q: "100%", want: payloads[0]},
+		{q: "A_B!", want: payloads[0]},
+		{attr: "K=100% a_b!", want: payloads[0]},
+		{q: `c\\d`, want: payloads[2]},
+		{attr: `k=c\\d`, want: payloads[2]},
+	} {
+		q, err := events.ParseQuery("", "", tc.q, "", "", []string{tc.attr}, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := svc.List(ctx, q)
+		if err != nil || len(page.Events) != 1 || *page.Events[0].Payload != tc.want {
+			t.Errorf("q=%s attr=%s finds %+v, %v", tc.q, tc.attr, page.Events, err)
+		}
 	}
 }
 

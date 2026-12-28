@@ -107,3 +107,13 @@ with gone as (
 )
 select count(*) as deleted, coalesce(max(created_at), sqlc.arg(from_time)::timestamptz)::timestamptz as last_time
 from gone;
+
+-- name: PublishedPerMinute :many
+-- How many events each publisher stored in the minutes (0 is the last one)
+-- before a time (qits-5566).
+select publisher::text as publisher,
+       floor(extract(epoch from (sqlc.arg(until)::timestamptz - created_at)) / 60)::int as minutes_ago,
+       count(*) as events
+from event
+where created_at > sqlc.arg(since) and created_at <= sqlc.arg(until) and publisher is not null
+group by 1, 2;

@@ -51,6 +51,7 @@ from generate_series(1, 40000) i,
 		{"purge", store.PurgeBatchOfName, "idx_event_name_created_at", batch("Name1"), true},
 		{"purge kept for good", store.PurgeBatchOfName, "idx_event_name_created_at", batch("Kept"), true},
 		{"purge most of the log", store.PurgeBatchOfName, "idx_event_name_created_at", batch("Most"), true},
+		{"published per minute", store.PublishedPerMinute, "idx_event_created_at", []any{now, now.Add(-10 * time.Minute)}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			check := func(how string, lines []string) {
