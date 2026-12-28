@@ -31,6 +31,31 @@ deleted stands for both projects. Every other `attr` key, `projectslug` too, mat
 
 During the short migration window (~15-30 minutes after cutover), `QITS_EVENTS_JAVA_ORIGIN` defaults to `http://<QITS_ENVIRONMENT>-qits-events:8080` so read routes (`GET /events/api/events`, `GET /events/api/events/{id}`, `GET /events/api/events/names`) also query the Java service and merge results (deduplicating by `id`, resolving bare `order=stored` cursors against Java if absent locally). Writes go exclusively to Go's Postgres database. Once the migration window has passed and `qits-events-service` is ready to retire, set `QITS_EVENTS_JAVA_ORIGIN=off` and remove `internal/upstream`.
 
+## What belongs on the bus, and how much
+
+The owner's rule: **less than one event per second and service.** A service that sends more dispatches too
+much. Only outcomes belong here (released, failed, deployed). Progress (a step runs, a lease moved, a usage
+figure changed) belongs on the service's own live API.
+
+The platform watches this itself (`qits-5566`), and refuses no publish because of it:
+
+- `qits.events.publish.rate` is the events per second of each `publisher`: the average of the last 10
+  minutes without the 2 busiest. So a burst of a minute does not count, however big.
+- `qits.events.publish.rate.max` is the highest of them. The rule `publish-rate` in
+  `.config/qits/observability.yml` judges it: WARN above 1, CRIT above 2, which opens a ticket.
+
+Which service, and what it sends:
+
+```bash
+qits observe metrics --source _service/qits-events-goservice --name qits.events.publish.rate
+qits events query --since 15m --limit 1000 -o json | jq -r '.events[] | .publisher + " " + .name' | sort | uniq -c | sort -rn
+```
+
+The figures are read from the log once a minute (`internal/publishrate`), so a replayed publish counts once,
+a restart forgets nothing, and two processes beside each other during a deployment report the same. The
+`publisher` is what the caller calls itself; a process exports at most 100 names and adds up the others as
+`_other`.
+
 ## Retention
 
 The log does not grow forever (`qits-5384`). The publisher of an event says how long it is kept

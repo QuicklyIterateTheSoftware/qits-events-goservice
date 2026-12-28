@@ -1,0 +1,25 @@
+# Metric rules qits-observability evaluates on this service's own metrics (qits-5566), loaded at every
+# release of this repository. They read the source `_service/qits-events-goservice`.
+#
+# The owner's rule: less than one event per second and service on qits-events (README, "What belongs on the
+# bus, and how much"). The metric is the rate of the service that sends the most: its average over the last
+# 10 minutes without the 2 busiest (internal/publishrate). So the metric itself holds: a burst of a minute
+# never counts, ten minutes above 1/s do.
+#
+# WARN is the owner's limit. It shows on the rules page only, so CRIT is there for the ticket: twice the
+# limit, which no release wave reached since the services were mended.
+#
+# `max` over 5 minutes: a rate that swings around the limit changes the state once, not every minute.
+#
+# The description is short: an issue's text leaves out one above 280 characters.
+rules:
+  - id: publish-rate
+    description: >-
+      A service sends over 1 event/s to qits-events. Which: `qits observe metrics --source
+      _service/qits-events-goservice --name qits.events.publish.rate`. What: `qits events query --since 15m`.
+      Send only outcomes there; progress belongs on the service's own live API.
+    metric: qits.events.publish.rate.max
+    aggregation: max
+    window: 5m
+    warn: 1
+    crit: 2

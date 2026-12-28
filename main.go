@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-events-goservice/internal/config"
 	"qits.wohlben.eu/qits-events-goservice/internal/events"
 	"qits.wohlben.eu/qits-events-goservice/internal/ingress"
+	"qits.wohlben.eu/qits-events-goservice/internal/publishrate"
 	"qits.wohlben.eu/qits-events-goservice/internal/retention"
 	"qits.wohlben.eu/qits-events-goservice/internal/stream"
 	"qits.wohlben.eu/qits-events-goservice/migrations"
@@ -42,6 +43,9 @@ func main() {
 	}
 }
 
+// setupTelemetry is telemetry.Setup, but for a test that reads the metrics.
+var setupTelemetry = telemetry.Setup
+
 func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -55,7 +59,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	if err != nil {
 		return err
 	}
-	shutdown, err := telemetry.Setup(ctx, telemetry.Options{Tokens: tokens})
+	shutdown, err := setupTelemetry(ctx, telemetry.Options{Tokens: tokens})
 	exporting := true
 	switch {
 	case errors.Is(err, telemetry.ErrNoEndpoint):
@@ -108,6 +112,13 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	if err := hub.RegisterGauges(nil); err != nil {
 		return err
 	}
+
+	rates, err := publishrate.Register(publishrate.Options{Pool: pool, Log: log})
+	if err != nil {
+		return err
+	}
+	// Before the pool closes: telemetry collects once more after that.
+	defer rates.Unregister()
 
 	svc := events.NewService(events.Options{
 		Pool:           pool,

@@ -224,6 +224,48 @@ func (q *Queries) NewestKeepOfName(ctx context.Context, name string) (NewestKeep
 	return i, err
 }
 
+const publishedPerMinute = `-- name: PublishedPerMinute :many
+select publisher::text as publisher,
+       floor(extract(epoch from ($1::timestamptz - created_at)) / 60)::int as minutes_ago,
+       count(*) as events
+from event
+where created_at > $2 and created_at <= $1 and publisher is not null
+group by 1, 2
+`
+
+type PublishedPerMinuteParams struct {
+	Until pgtype.Timestamptz
+	Since pgtype.Timestamptz
+}
+
+type PublishedPerMinuteRow struct {
+	Publisher  string
+	MinutesAgo int32
+	Events     int64
+}
+
+// How many events each publisher stored in the minutes (0 is the last one)
+// before a time (qits-5566).
+func (q *Queries) PublishedPerMinute(ctx context.Context, arg PublishedPerMinuteParams) ([]PublishedPerMinuteRow, error) {
+	rows, err := q.db.Query(ctx, publishedPerMinute, arg.Until, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PublishedPerMinuteRow
+	for rows.Next() {
+		var i PublishedPerMinuteRow
+		if err := rows.Scan(&i.Publisher, &i.MinutesAgo, &i.Events); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const purgeBatchOfName = `-- name: PurgeBatchOfName :one
 with gone as (
     delete from event where id = any(array(
