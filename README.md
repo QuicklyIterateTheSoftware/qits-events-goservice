@@ -37,6 +37,19 @@ The owner's rule: **less than one event per second and service.** A service that
 much. Only outcomes belong here (released, failed, deployed). Progress (a step runs, a lease moved, a usage
 figure changed) belongs on the service's own live API.
 
+Before you declare a new event, ask **who acts on it**. It is one if it says how something came out, that
+somebody has to act, or that a thing others keep or follow is another now (renamed, deleted). If nobody acts on it:
+
+| What you want to tell | Where it goes |
+| --- | --- |
+| a measurement: counts, tokens, CPU, memory, disk | a metric of the service, or an answer that is read where it is shown |
+| a state in between: queued, starting, running, busy | the service's own live stream (package `live` of qits-integrations-golib) |
+| that an open page should read again | the same live stream |
+
+A test in each service that publishes holds its events to this, mostly `allowedevents_test.go`: it lists each event
+with who acts on it, and fails for a new one that is not listed or whose name or state sounds like the table above.
+Most of them use `eventrule` of qits-eventstream-golib (its README, "What may be an event").
+
 The platform watches this itself (`qits-5566`), and refuses no publish because of it:
 
 - `qits.events.publish.rate` is the events per second of each `publisher`: the average of the last 10
