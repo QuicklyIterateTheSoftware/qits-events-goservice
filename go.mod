@@ -13,8 +13,8 @@ require (
 	go.opentelemetry.io/otel/sdk/metric v1.46.0
 	gopkg.in/yaml.v3 v3.0.1
 	qits.wohlben.eu/qits-certificates-golden-masters v0.20261225.61051
-	qits.wohlben.eu/qits-idp-golden-masters v0.20261227.132202
-	qits.wohlben.eu/qits-integrations-golib v0.20261227.214927
+	qits.wohlben.eu/qits-idp-golden-masters v0.20261228.53330
+	qits.wohlben.eu/qits-integrations-golib v0.20261228.53518
 )
 
 require (
