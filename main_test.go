@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 
 	"qits.wohlben.eu/qits-events-goservice/internal/config"
 	"qits.wohlben.eu/qits-events-goservice/internal/publishrate"
+	"qits.wohlben.eu/qits-events-goservice/internal/readerlag"
 	"qits.wohlben.eu/qits-events-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-integrations-golib/telemetry"
@@ -131,6 +134,21 @@ func TestRunLifecycle(t *testing.T) {
 		t.Error("the publish rates are not exported")
 	}
 
+	// A rule on a metric this service does not export would never alarm.
+	raw, err := os.ReadFile(".config/qits/observability.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := regexp.MustCompile(`(?m)^    metric: (\S+)$`).FindAllStringSubmatch(string(raw), -1)
+	if len(rules) != 2 {
+		t.Errorf("rules on %q", rules)
+	}
+	for _, rule := range rules {
+		if !exports(rule[1]) {
+			t.Errorf("no metric %s", rule[1])
+		}
+	}
+
 	cancel()
 	select {
 	case err := <-errCh:
@@ -140,8 +158,8 @@ func TestRunLifecycle(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for graceful shutdown")
 	}
-	if exports(publishrate.MetricRateMax) {
-		t.Error("the publish rates are read after the pool closed")
+	if exports(publishrate.MetricRateMax) || exports(readerlag.MetricLagMax) {
+		t.Error("the log is read for metrics after the pool closed")
 	}
 }
 

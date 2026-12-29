@@ -6,13 +6,19 @@ from event
 where id = $1;
 
 -- name: InsertEvent :one
+-- created_at is the event's position in the log (qits-5571): the clock's time, but
+-- always above the last one. Run it in a statement of its own after the lock of
+-- Repository.Insert: only then does it see the last position.
 insert into event (
     id, name, occurred_at, payload, description, parent_id, environment,
     publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at,
     keep_days, keep_declared
-) values (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
 )
+select sqlc.arg(id), sqlc.arg(name), sqlc.arg(occurred_at)::timestamptz, sqlc.narg(payload), sqlc.narg(description),
+       sqlc.narg(parent_id), sqlc.narg(environment), sqlc.narg(publisher), sqlc.narg(origin_trace_id),
+       sqlc.narg(on_behalf_of), sqlc.narg(sender), position.at, position.at,
+       sqlc.narg(keep_days)::integer, sqlc.arg(keep_declared)::boolean
+from (select greatest(sqlc.arg(now)::timestamptz, (select max(created_at) from event) + interval '1 microsecond') as at) position
 returning id, name, occurred_at, payload, description, parent_id, environment,
           publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at,
           keep_days, keep_declared;
@@ -117,3 +123,34 @@ select publisher::text as publisher,
 from event
 where created_at > sqlc.arg(since) and created_at <= sqlc.arg(until) and publisher is not null
 group by 1, 2;
+
+-- name: OldestOwed :many
+-- The position of the first event each reader has yet to read (qits-5571), none
+-- for a reader that owes nothing. A reader has one element per name it reads,
+-- '*' for every name. Run it in Ordered, with the name as in NewestKeepOfName.
+select owed.reader::integer as reader, min(owed.created_at)::timestamptz as created_at
+from (
+    select r.reader, first.created_at
+    from (select unnest(sqlc.arg(readers)::integer[]) as reader, unnest(sqlc.arg(names)::text[]) as name,
+                 unnest(sqlc.arg(positions)::timestamptz[]) as position) r
+    cross join lateral (
+        select e.created_at from event e
+        where e.name >= r.name and e.name <= r.name
+          and e.created_at > r.position and e.created_at <= sqlc.arg(settled)::timestamptz
+        order by e.name, e.created_at
+        limit 1
+    ) first
+    where r.name <> '*'
+    union all
+    select r.reader, first.created_at
+    from (select unnest(sqlc.arg(readers)::integer[]) as reader, unnest(sqlc.arg(names)::text[]) as name,
+                 unnest(sqlc.arg(positions)::timestamptz[]) as position) r
+    cross join lateral (
+        select e.created_at from event e
+        where e.created_at > r.position and e.created_at <= sqlc.arg(settled)::timestamptz
+        order by e.created_at
+        limit 1
+    ) first
+    where r.name = '*'
+) owed
+group by owed.reader;

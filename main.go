@@ -19,6 +19,7 @@ import (
 	"qits.wohlben.eu/qits-events-goservice/internal/events"
 	"qits.wohlben.eu/qits-events-goservice/internal/ingress"
 	"qits.wohlben.eu/qits-events-goservice/internal/publishrate"
+	"qits.wohlben.eu/qits-events-goservice/internal/readerlag"
 	"qits.wohlben.eu/qits-events-goservice/internal/retention"
 	"qits.wohlben.eu/qits-events-goservice/internal/stream"
 	"qits.wohlben.eu/qits-events-goservice/migrations"
@@ -115,6 +116,12 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	}
 	// Before the pool closes: telemetry collects once more after that.
 	defer rates.Unregister()
+	readers := readerlag.New(readerlag.Options{Pool: pool, Settle: cfg.StoredSettle, Log: log})
+	lags, err := readers.Register(nil)
+	if err != nil {
+		return err
+	}
+	defer lags.Unregister()
 
 	svc := events.NewService(events.Options{
 		Pool:          pool,
@@ -158,6 +165,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 		Validator: validator,
 		Probes:    &probes,
 		Log:       log,
+		Readers:   readers,
 	})
 	handler := ingress.Wrap(appHandler, ingress.Options{
 		Gate:     &auth.Normalizer{Validator: validator, Client: tokens, Domain: cfg.Domain, Log: log},

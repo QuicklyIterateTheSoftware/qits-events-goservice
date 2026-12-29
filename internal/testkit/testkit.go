@@ -132,6 +132,18 @@ func Database(t testing.TB) *db.Pool {
 	return pool
 }
 
+// SamePool is a second pool on the database of pool, as a second instance of the
+// service has it.
+func SamePool(t testing.TB, pool *db.Pool) *db.Pool {
+	t.Helper()
+	second, err := db.Open(context.Background(), pool.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(second.Close)
+	return second
+}
+
 // Options customises Start.
 type Options struct {
 	StoredSettle time.Duration

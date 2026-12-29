@@ -160,6 +160,17 @@ func (c ListEventsCall) Since() string { return c.isListEventsCall.Text("query",
 // HasSince reports whether the call has the parameter since, be it empty.
 func (c ListEventsCall) HasSince() bool { return c.isListEventsCall.Given("query", "since") }
 
+// XQitsConsumer is the header parameter X-Qits-Consumer. With order=stored: which reader of
+// the calling service this is, for the metric qits.events.reader.lag
+func (c ListEventsCall) XQitsConsumer() string {
+	return c.isListEventsCall.Text("header", "X-Qits-Consumer")
+}
+
+// HasXQitsConsumer reports whether the call has the parameter X-Qits-Consumer, be it empty.
+func (c ListEventsCall) HasXQitsConsumer() bool {
+	return c.isListEventsCall.Given("header", "X-Qits-Consumer")
+}
+
 // ListEventsAnswer is an answer of listEvents. Only the functions below make one.
 type ListEventsAnswer struct{ isListEventsAnswer apicall.Answer }
 

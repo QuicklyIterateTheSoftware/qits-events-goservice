@@ -6,4 +6,5 @@ const (
 	NewestKeepOfName   = newestKeepOfName
 	PurgeBatchOfName   = purgeBatchOfName
 	PublishedPerMinute = publishedPerMinute
+	OldestOwed         = oldestOwed
 )

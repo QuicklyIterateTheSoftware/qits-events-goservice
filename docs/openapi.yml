@@ -208,6 +208,11 @@ paths:
         in: query
         schema:
           type: string
+      - name: X-Qits-Consumer
+        in: header
+        description: "With order=stored: which reader of the calling service this is, for the metric qits.events.reader.lag"
+        schema:
+          type: string
       responses:
         "200":
           description: OK

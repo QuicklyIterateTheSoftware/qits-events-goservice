@@ -11,10 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"qits.wohlben.eu/qits-events-goservice/internal/store"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/ids"
 )
@@ -35,7 +33,6 @@ type Options struct {
 
 // Service owns every read and write operation of the event log.
 type Service struct {
-	pool          *db.Pool
 	repo          *Repository
 	storedSettle  time.Duration
 	cutoverBefore time.Time
@@ -57,8 +54,7 @@ func NewService(o Options) *Service {
 		log = slog.Default()
 	}
 	return &Service{
-		pool:          o.Pool,
-		repo:          NewRepository(o.Pool),
+		repo:          NewRepository(o.Pool, now, log),
 		storedSettle:  o.StoredSettle,
 		cutoverBefore: o.CutoverBefore.UTC(),
 		now:           now,
@@ -131,13 +127,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Event, error) {
 
 	var stored Event
 	err = db.Retry(ctx, func(ctx context.Context) error {
-		tx, err := s.pool.Begin(ctx)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback(ctx)
-		now := AtStoredPrecision(s.now())
-		row, err := s.repo.Insert(ctx, store.New(tx), Event{
+		row, err := s.repo.Insert(ctx, Event{
 			ID:           id,
 			Name:         in.Name,
 			OccurredAt:   when,
@@ -147,15 +137,10 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Event, error) {
 			Environment:  tier,
 			Publisher:    &pub,
 			Sender:       sender,
-			CreatedAt:    now,
-			UpdatedAt:    now,
 			KeepDays:     keepDays,
 			KeepDeclared: true,
 		})
 		if err != nil {
-			return err
-		}
-		if err := tx.Commit(ctx); err != nil {
 			return err
 		}
 		stored = row
@@ -228,20 +213,12 @@ func (s *Service) Publish(ctx context.Context, in PublishInput) (Published, erro
 
 	var result Published
 	err = db.Retry(ctx, func(ctx context.Context) error {
-		tx, err := s.pool.Begin(ctx)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback(ctx)
-		q := store.New(tx)
-
-		existing, found, err := findInTx(ctx, q, in.ID)
+		existing, found, err := s.repo.FindByID(ctx, in.ID)
 		if err != nil {
 			return err
 		}
 		if !found {
-			now := AtStoredPrecision(s.now())
-			row, err := s.repo.Insert(ctx, q, Event{
+			row, err := s.repo.Insert(ctx, Event{
 				ID:            in.ID,
 				Name:          in.Name,
 				OccurredAt:    when,
@@ -253,36 +230,25 @@ func (s *Service) Publish(ctx context.Context, in PublishInput) (Published, erro
 				OriginTraceID: origin,
 				OnBehalfOf:    actor,
 				Sender:        sender,
-				CreatedAt:     now,
-				UpdatedAt:     now,
 				KeepDays:      keepDays,
 				KeepDeclared:  true,
 			})
-			if err != nil {
-				// Concurrent identical PUT raced on the primary key: re-check outside this aborted tx.
-				var pgErr *pgconn.PgError
-				if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-					_ = tx.Rollback(ctx)
-					ex, ok, ferr := s.repo.FindByID(ctx, in.ID)
-					if ferr != nil {
-						return ferr
-					}
-					if ok {
-						res, derr := checkReplay(ex, in.Name, when, in.Payload, cause, tier, &pub, origin, actor, sender)
-						if derr != nil {
-							return derr
-						}
-						result = res
-						return nil
-					}
-				}
+			if err == nil {
+				result = Published{Event: row, Outcome: OutcomeCreated}
+				return nil
+			}
+			// A concurrent publish of the same id was first: compare with that one.
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
 				return err
 			}
-			if err := tx.Commit(ctx); err != nil {
+			var ferr error
+			if existing, found, ferr = s.repo.FindByID(ctx, in.ID); ferr != nil {
+				return ferr
+			}
+			if !found {
 				return err
 			}
-			result = Published{Event: row, Outcome: OutcomeCreated}
-			return nil
 		}
 
 		res, err := checkReplay(existing, in.Name, when, in.Payload, cause, tier, &pub, origin, actor, sender)
@@ -299,17 +265,6 @@ func (s *Service) Publish(ctx context.Context, in PublishInput) (Published, erro
 		s.announce(result.Event)
 	}
 	return result, nil
-}
-
-func findInTx(ctx context.Context, q *store.Queries, id string) (Event, bool, error) {
-	row, err := q.GetEvent(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Event{}, false, nil
-	}
-	if err != nil {
-		return Event{}, false, err
-	}
-	return toEvent(row), true, nil
 }
 
 // checkReplay does not compare keep: the first stored one stays. Otherwise a
@@ -371,8 +326,14 @@ func (s *Service) ListChildrenOf(ctx context.Context, parentID string) ([]Event,
 	return s.repo.ListChildrenOf(ctx, parentID)
 }
 
-// List returns one budgeted page of the log.
+// List returns one budgeted page of the log. In stored order it holds back what
+// was stored within StoredSettle, for rows that commit late. Since a position is
+// given under a lock (append.go) that is only needed while a process from before
+// that still inserts.
 func (s *Service) List(ctx context.Context, query Query) (Page, error) {
+	if s.storedSettle <= 0 {
+		return s.ListWithSettle(ctx, query, nil)
+	}
 	settled := AtStoredPrecision(s.now().Add(-s.storedSettle))
 	return s.ListWithSettle(ctx, query, &settled)
 }
@@ -421,7 +382,11 @@ func (s *Service) ListWithSettle(ctx context.Context, query Query, settledBefore
 	if err != nil {
 		return Page{}, err
 	}
-	return makePage(localPage.events, localPage.more, stored), nil
+	page := makePage(localPage.events, localPage.more, stored)
+	if stored && query.Cursor != nil {
+		page.After = query.Cursor.At
+	}
+	return page, nil
 }
 
 func makePage(evs []Event, more, stored bool) Page {

@@ -23,3 +23,16 @@ rules:
     window: 5m
     warn: 1
     crit: 2
+
+  # A durable listener that does not get on with its events (qits-5571, internal/readerlag). A ticket at 10
+  # minutes; a healthy one is behind by 10 seconds at most. The metric leaves out a listener that was removed.
+  - id: reader-lag
+    description: >-
+      A service is over 10 minutes behind with its events. Which: `qits observe metrics --source
+      _service/qits-events-goservice --name qits.events.reader.lag`. Its log says why ("catch-up failed").
+      If the service was retired, this ends within an hour.
+    metric: qits.events.reader.lag.max
+    aggregation: max
+    window: 5m
+    warn: 60
+    crit: 600

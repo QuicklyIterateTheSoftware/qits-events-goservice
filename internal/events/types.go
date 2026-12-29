@@ -322,6 +322,9 @@ type Query struct {
 type Page struct {
 	Events     []Event
 	NextCursor *Cursor
+	// After is the position a page in stored order begins after, zero for the
+	// start of the log.
+	After time.Time
 }
 
 // ParseQuery parses raw query strings matching EventQuery.of in Java.

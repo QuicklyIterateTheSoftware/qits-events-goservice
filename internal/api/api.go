@@ -16,6 +16,7 @@ import (
 	"qits.wohlben.eu/qits-events-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-events-goservice/internal/config"
 	"qits.wohlben.eu/qits-events-goservice/internal/events"
+	"qits.wohlben.eu/qits-events-goservice/internal/readerlag"
 	"qits.wohlben.eu/qits-events-goservice/internal/stream"
 	"qits.wohlben.eu/qits-integrations-golib/apicall"
 	"qits.wohlben.eu/qits-integrations-golib/apidocs"
@@ -55,6 +56,8 @@ type Handler struct {
 	Validator *auth.Validator
 	Probes    *health.Registry
 	Log       *slog.Logger
+	// Readers takes note of the durable listeners' reads; nil for none.
+	Readers *readerlag.Tracker
 }
 
 // New builds the full HTTP handler behind the direct-ingress gate.
@@ -121,6 +124,9 @@ func (h Handler) ListEvents(ctx context.Context, call apigen.ListEventsCall) (no
 	var page events.Page
 	if err == nil {
 		page, err = h.Service.List(ctx, parsed)
+		if c := auth.ClaimsFrom(ctx); c != nil && c.HasRole(roleSystem) {
+			h.Readers.Read(c.Subject, call.XQitsConsumer(), parsed, page, err)
+		}
 	}
 	if m, ok := refused(err, http.StatusBadRequest); ok {
 		return apigen.ListEvents400(m), nil

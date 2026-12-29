@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -18,11 +19,15 @@ import (
 // queries and safe parameterized pgx queries for dynamic filter combinations.
 type Repository struct {
 	pool *db.Pool
+	now  func() time.Time
+	log  *slog.Logger
+	// inserting has room for the one publish that is at the database.
+	inserting chan struct{}
 }
 
 // NewRepository builds a Repository backed by pool.
-func NewRepository(pool *db.Pool) *Repository {
-	return &Repository{pool: pool}
+func NewRepository(pool *db.Pool, now func() time.Time, log *slog.Logger) *Repository {
+	return &Repository{pool: pool, now: now, log: log, inserting: make(chan struct{}, 1)}
 }
 
 func (r *Repository) queries() *store.Queries {
@@ -63,31 +68,6 @@ func (r *Repository) FindByID(ctx context.Context, id string) (Event, bool, erro
 		return Event{}, false, err
 	}
 	return toEvent(row), true, nil
-}
-
-// Insert stores a new Event row.
-func (r *Repository) Insert(ctx context.Context, q *store.Queries, e Event) (Event, error) {
-	row, err := q.InsertEvent(ctx, store.InsertEventParams{
-		ID:            e.ID,
-		Name:          e.Name,
-		OccurredAt:    ts(e.OccurredAt),
-		Payload:       e.Payload,
-		Description:   e.Description,
-		ParentID:      e.ParentID,
-		Environment:   e.Environment,
-		Publisher:     e.Publisher,
-		OriginTraceID: e.OriginTraceID,
-		OnBehalfOf:    e.OnBehalfOf,
-		Sender:        e.Sender,
-		CreatedAt:     ts(e.CreatedAt),
-		UpdatedAt:     ts(e.UpdatedAt),
-		KeepDays:      e.KeepDays,
-		KeepDeclared:  e.KeepDeclared,
-	})
-	if err != nil {
-		return Event{}, err
-	}
-	return toEvent(row), nil
 }
 
 // Delete removes the event with id and returns whether a row existed.

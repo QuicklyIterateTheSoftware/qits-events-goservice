@@ -83,9 +83,12 @@ insert into event (
     id, name, occurred_at, payload, description, parent_id, environment,
     publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at,
     keep_days, keep_declared
-) values (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
 )
+select $1, $2, $3::timestamptz, $4, $5,
+       $6, $7, $8, $9,
+       $10, $11, position.at, position.at,
+       $12::integer, $13::boolean
+from (select greatest($14::timestamptz, (select max(created_at) from event) + interval '1 microsecond') as at) position
 returning id, name, occurred_at, payload, description, parent_id, environment,
           publisher, origin_trace_id, on_behalf_of, sender, created_at, updated_at,
           keep_days, keep_declared
@@ -103,12 +106,14 @@ type InsertEventParams struct {
 	OriginTraceID *string
 	OnBehalfOf    *string
 	Sender        *string
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
 	KeepDays      *int32
 	KeepDeclared  bool
+	Now           pgtype.Timestamptz
 }
 
+// created_at is the event's position in the log (qits-5571): the clock's time, but
+// always above the last one. Run it in a statement of its own after the lock of
+// Repository.Insert: only then does it see the last position.
 func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Event, error) {
 	row := q.db.QueryRow(ctx, insertEvent,
 		arg.ID,
@@ -122,10 +127,9 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (Event
 		arg.OriginTraceID,
 		arg.OnBehalfOf,
 		arg.Sender,
-		arg.CreatedAt,
-		arg.UpdatedAt,
 		arg.KeepDays,
 		arg.KeepDeclared,
+		arg.Now,
 	)
 	var i Event
 	err := row.Scan(
@@ -222,6 +226,75 @@ func (q *Queries) NewestKeepOfName(ctx context.Context, name string) (NewestKeep
 	var i NewestKeepOfNameRow
 	err := row.Scan(&i.KeepDays, &i.KeepDeclared)
 	return i, err
+}
+
+const oldestOwed = `-- name: OldestOwed :many
+select owed.reader::integer as reader, min(owed.created_at)::timestamptz as created_at
+from (
+    select r.reader, first.created_at
+    from (select unnest($1::integer[]) as reader, unnest($2::text[]) as name,
+                 unnest($3::timestamptz[]) as position) r
+    cross join lateral (
+        select e.created_at from event e
+        where e.name >= r.name and e.name <= r.name
+          and e.created_at > r.position and e.created_at <= $4::timestamptz
+        order by e.name, e.created_at
+        limit 1
+    ) first
+    where r.name <> '*'
+    union all
+    select r.reader, first.created_at
+    from (select unnest($1::integer[]) as reader, unnest($2::text[]) as name,
+                 unnest($3::timestamptz[]) as position) r
+    cross join lateral (
+        select e.created_at from event e
+        where e.created_at > r.position and e.created_at <= $4::timestamptz
+        order by e.created_at
+        limit 1
+    ) first
+    where r.name = '*'
+) owed
+group by owed.reader
+`
+
+type OldestOwedParams struct {
+	Readers   []int32
+	Names     []string
+	Positions []pgtype.Timestamptz
+	Settled   pgtype.Timestamptz
+}
+
+type OldestOwedRow struct {
+	Reader    int32
+	CreatedAt pgtype.Timestamptz
+}
+
+// The position of the first event each reader has yet to read (qits-5571), none
+// for a reader that owes nothing. A reader has one element per name it reads,
+// '*' for every name. Run it in Ordered, with the name as in NewestKeepOfName.
+func (q *Queries) OldestOwed(ctx context.Context, arg OldestOwedParams) ([]OldestOwedRow, error) {
+	rows, err := q.db.Query(ctx, oldestOwed,
+		arg.Readers,
+		arg.Names,
+		arg.Positions,
+		arg.Settled,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OldestOwedRow
+	for rows.Next() {
+		var i OldestOwedRow
+		if err := rows.Scan(&i.Reader, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const publishedPerMinute = `-- name: PublishedPerMinute :many
