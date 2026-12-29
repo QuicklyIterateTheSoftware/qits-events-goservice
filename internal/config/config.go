@@ -21,9 +21,6 @@ var Required = []string{
 
 // Defaults matching qits-events-service.
 const (
-	// DefaultStoredSettle is needed as long as an instance from before the lock of
-	// the log (events.LockKey) may run (qits-5571; README, "The order of the log").
-	DefaultStoredSettle         = 5 * time.Second
 	DefaultMaxPendingBytes      = int64(1 << 20)  // 1 MiB per reader
 	DefaultMaxTotalPendingBytes = int64(32 << 20) // 32 MiB global budget
 	DefaultDBRetryDeadline      = 15 * time.Second
@@ -64,7 +61,6 @@ type Config struct {
 	Addr, TLSAddr   string
 	Domain          string
 	CutoverBefore   time.Time
-	StoredSettle    time.Duration
 	DBRetryDeadline time.Duration
 	Stream          Stream
 	Ingress         Ingress
@@ -130,7 +126,6 @@ func Load() (Config, error) {
 		return n
 	}
 
-	c.StoredSettle = dur("QITS_EVENTS_STORED_SETTLE", DefaultStoredSettle)
 	c.DBRetryDeadline = dur("QITS_EVENTS_DB_RETRY_DEADLINE", DefaultDBRetryDeadline)
 	if raw := text("QITS_EVENTS_CUTOVER_BEFORE", DefaultCutoverBefore); !strings.EqualFold(raw, "off") && !strings.EqualFold(raw, "none") {
 		ts, e := time.Parse(time.RFC3339, raw)

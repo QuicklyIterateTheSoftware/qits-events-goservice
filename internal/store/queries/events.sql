@@ -136,7 +136,7 @@ from (
     cross join lateral (
         select e.created_at from event e
         where e.name >= r.name and e.name <= r.name
-          and e.created_at > r.position and e.created_at <= sqlc.arg(settled)::timestamptz
+          and e.created_at > r.position
         order by e.name, e.created_at
         limit 1
     ) first
@@ -147,7 +147,7 @@ from (
                  unnest(sqlc.arg(positions)::timestamptz[]) as position) r
     cross join lateral (
         select e.created_at from event e
-        where e.created_at > r.position and e.created_at <= sqlc.arg(settled)::timestamptz
+        where e.created_at > r.position
         order by e.created_at
         limit 1
     ) first

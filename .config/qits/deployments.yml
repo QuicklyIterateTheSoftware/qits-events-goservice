@@ -26,7 +26,7 @@ memory: 256m
 # Own fresh database (no reuse of Java qits_events schema, per ruling 2026-12-04) and own idp client.
 resources: postgresql:db, idp:client
 
-# To roll any event publisher back below its qits-5391 version, first roll qits-events back before
-# qevgs-rr-82 (not below 2026.1226.133632).
-rollback_floor: 2026.1226.133632
-rollback_floor_reason: V0002/V0003 added event retention columns (qits-5391); older versions lack the retention schema
+# qits-events cannot go back before qevgs-rr-82 any more, which is what a publisher below its qits-5391
+# version would need (an event without `keep` is refused since). The publishers' own floors say the same.
+rollback_floor: 2026.1229.92033
+rollback_floor_reason: older versions store events without the lock of the log, and since the 5 s hold-back is gone (qits-5571) readers would skip those that commit late; also never below qits-5391 (2026.1226.133632)

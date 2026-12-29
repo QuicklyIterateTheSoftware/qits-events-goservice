@@ -14,7 +14,6 @@ func setRequired(t *testing.T) {
 	t.Setenv("QITS_DOMAIN", ".Example.Test.")
 	t.Setenv("QITS_HTTP_ADDR", "")
 	t.Setenv("QITS_HTTPS_ADDR", "")
-	t.Setenv("QITS_EVENTS_STORED_SETTLE", "")
 	t.Setenv("QITS_EVENTS_DB_RETRY_DEADLINE", "")
 	t.Setenv("QITS_EVENTS_CUTOVER_BEFORE", "")
 	t.Setenv("QITS_EVENTS_STREAM_MAX_PENDING_BYTES", "")
@@ -35,7 +34,7 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	if cfg.Addr != ":8080" || cfg.TLSAddr != ":443" || cfg.Domain != "example.test" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
-	if cfg.StoredSettle != DefaultStoredSettle || cfg.DBRetryDeadline != DefaultDBRetryDeadline {
+	if cfg.DBRetryDeadline != DefaultDBRetryDeadline {
 		t.Fatalf("unexpected durations: %+v", cfg)
 	}
 	if cfg.Stream.MaxPendingBytes != DefaultMaxPendingBytes || cfg.Stream.MaxTotalPendingBytes != DefaultMaxTotalPendingBytes {
@@ -52,7 +51,6 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	// Custom valid overrides
 	t.Setenv("QITS_HTTP_ADDR", "127.0.0.1:18080")
 	t.Setenv("QITS_HTTPS_ADDR", "127.0.0.1:18443")
-	t.Setenv("QITS_EVENTS_STORED_SETTLE", "0s")
 	t.Setenv("QITS_EVENTS_DB_RETRY_DEADLINE", "3s")
 	t.Setenv("QITS_EVENTS_CUTOVER_BEFORE", "off")
 	t.Setenv("QITS_EVENTS_STREAM_MAX_PENDING_BYTES", "65536")
@@ -65,7 +63,7 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 		t.Fatalf("Load(overrides) error = %v", err)
 	}
 	if cfg.Addr != "127.0.0.1:18080" || cfg.TLSAddr != "127.0.0.1:18443" ||
-		cfg.StoredSettle != 0 || cfg.DBRetryDeadline != 3*time.Second ||
+		cfg.DBRetryDeadline != 3*time.Second ||
 		!cfg.CutoverBefore.IsZero() ||
 		cfg.Stream.MaxPendingBytes != 65536 || cfg.Stream.MaxTotalPendingBytes != 262144 ||
 		cfg.Ingress.TLS || cfg.Ingress.CORS {
@@ -87,7 +85,7 @@ func TestLoadValidationErrors(t *testing.T) {
 	cases := []struct {
 		name, key, val string
 	}{
-		{"bad duration", "QITS_EVENTS_STORED_SETTLE", "nope"},
+		{"bad duration", "QITS_EVENTS_DB_RETRY_DEADLINE", "nope"},
 		{"negative duration", "QITS_EVENTS_DB_RETRY_DEADLINE", "-1s"},
 		{"bad cutover timestamp", "QITS_EVENTS_CUTOVER_BEFORE", "not-a-timestamp"},
 		{"bad bool", "QITS_INGRESS_TLS_ENABLED", "maybe"},

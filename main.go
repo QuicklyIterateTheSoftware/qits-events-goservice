@@ -116,7 +116,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 	}
 	// Before the pool closes: telemetry collects once more after that.
 	defer rates.Unregister()
-	readers := readerlag.New(readerlag.Options{Pool: pool, Settle: cfg.StoredSettle, Log: log})
+	readers := readerlag.New(readerlag.Options{Pool: pool, Log: log})
 	lags, err := readers.Register(nil)
 	if err != nil {
 		return err
@@ -125,7 +125,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) (err error
 
 	svc := events.NewService(events.Options{
 		Pool:          pool,
-		StoredSettle:  cfg.StoredSettle,
 		CutoverBefore: cfg.CutoverBefore,
 		Log:           log,
 	})

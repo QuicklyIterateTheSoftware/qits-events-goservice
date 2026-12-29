@@ -25,8 +25,6 @@ import (
 
 func TestMain(m *testing.M) { testkit.Main(m) }
 
-const settle = 5 * time.Second
-
 // bus is one running qits-events with a clock of its own.
 type bus struct {
 	t       *testing.T
@@ -42,8 +40,8 @@ func newBus(t *testing.T) *bus {
 	t.Helper()
 	b := &bus{t: t, pool: testkit.Database(t), now: time.Date(2026, 12, 29, 1, 0, 0, 0, time.UTC), reader: sdkmetric.NewManualReader()}
 	clock := func() time.Time { return b.now }
-	b.svc = events.NewService(events.Options{Pool: b.pool, StoredSettle: settle, Now: clock})
-	b.tracker = readerlag.New(readerlag.Options{Pool: b.pool, Settle: settle, Now: clock, Log: slog.New(slog.NewTextHandler(&b.log, nil))})
+	b.svc = events.NewService(events.Options{Pool: b.pool, Now: clock})
+	b.tracker = readerlag.New(readerlag.Options{Pool: b.pool, Now: clock, Log: slog.New(slog.NewTextHandler(&b.log, nil))})
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(b.reader))
 	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
 	meter := provider.Meter("test")
@@ -244,18 +242,20 @@ func TestAReplayFromTheStartIsNoAlarm(t *testing.T) {
 	}
 }
 
-// What is held back is not owed: nobody could have read it.
-func TestAHeldBackEventIsNotOwed(t *testing.T) {
+// A listener that is well owes an event until its next read, which is when this
+// process learns that it was handled: at most two polls.
+func TestAHealthyReaderIsBehindByTwoPollsAtMost(t *testing.T) {
 	b := newBus(t)
 	l := &listener{b: b, caller: "a", consumer: "a.x", names: "N"}
 	l.sweep()
 	b.publish("N")
-	b.now = b.now.Add(settle - time.Millisecond)
-	b.want("held back", 0, map[string]float64{"a a.x": 0})
-	b.now = b.now.Add(time.Millisecond)
-	if lag, _ := b.lags(); lag["a a.x"] != 5 {
-		t.Errorf("then: %v", lag)
-	}
+	b.now = b.now.Add(5 * time.Second)
+	b.want("before its next poll", 5, map[string]float64{"a a.x": 5})
+	l.sweep()
+	b.now = b.now.Add(5 * time.Second)
+	b.want("handled, before the poll after it", 10, map[string]float64{"a a.x": 10})
+	l.sweep()
+	b.want("after that", 0, map[string]float64{"a a.x": 0})
 }
 
 // A listener whose cursor the log refuses asks on and gets nowhere.
@@ -266,7 +266,7 @@ func TestAReaderThatIsRefusedStillCounts(t *testing.T) {
 	b.run(time.Minute, l, sibling)
 	b.publish("N")
 	l.cursor = uuid.Must(uuid.NewV7()).String()
-	b.svc = events.NewService(events.Options{Pool: b.pool, StoredSettle: settle, Now: func() time.Time { return b.now }})
+	b.svc = events.NewService(events.Options{Pool: b.pool, Now: func() time.Time { return b.now }})
 	l.cursor = "01a2c000-0000-7000-8000-000000000000" // an id of these days that no event has
 	b.run(20*time.Minute, l, sibling)
 	b.want("after 20 minutes", 1200, map[string]float64{"a a.x": 1200, "a a.y": 0})

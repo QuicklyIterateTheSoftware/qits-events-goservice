@@ -72,11 +72,8 @@ const (
 // Options configures New.
 type Options struct {
 	Pool *db.Pool
-	// Settle is the hold-back of the log: a reader does not owe what it is not
-	// given yet.
-	Settle time.Duration
-	Now    func() time.Time
-	Log    *slog.Logger
+	Now  func() time.Time
+	Log  *slog.Logger
 }
 
 type key struct{ caller, consumer string }
@@ -220,7 +217,7 @@ func (t *Tracker) lags(ctx context.Context) (lags map[key]float64, top float64, 
 
 	var keys []key
 	var known []time.Duration
-	owed := store.OldestOwedParams{Settled: timestamp(now.Add(-t.o.Settle))}
+	var owed store.OldestOwedParams
 	t.mu.Lock()
 	for k, r := range t.readers {
 		if r.gone(now) {

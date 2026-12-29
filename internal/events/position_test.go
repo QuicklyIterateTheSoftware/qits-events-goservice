@@ -69,7 +69,8 @@ for each row when (new.name = 'Late') execute function late();`); err != nil {
 	}
 }
 
-// Without the lock, a reader is past Next when Late becomes visible below it.
+// Without the lock, the reader is past Next when Late becomes visible below it:
+// nothing is held back for it.
 func TestNoEventIsSkippedWhenARowCommitsLate(t *testing.T) {
 	pool := testkit.Database(t)
 	commitsLate(t, pool)
@@ -91,7 +92,7 @@ func TestNoEventIsSkippedWhenARowCommitsLate(t *testing.T) {
 	got := readOn(t, two, "Last")
 	wg.Wait()
 	if fmt.Sprint(got) != "[Late Next Last]" {
-		t.Errorf("a reader without hold-back got %v", got)
+		t.Errorf("the reader got %v", got)
 	}
 }
 
@@ -127,48 +128,32 @@ func TestNoEventIsSkippedUnderLoad(t *testing.T) {
 	}
 }
 
-// While a deployment replaces a process from before the lock, that one still
-// inserts without it. Only the hold-back covers its late commits.
-func TestAPredecessorWithoutTheLockNeedsTheHoldBack(t *testing.T) {
+// Nothing waits for time to pass, also not for a clock that stepped back.
+func TestAnEventCanBeReadAtOnce(t *testing.T) {
 	pool := testkit.Database(t)
-	ctx := context.Background()
-	successor := instance(t, pool, nil, nil)
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `insert into event (id, name, occurred_at, created_at, updated_at) values ($1, 'Late', $2, $2, $2)`,
-		uuid.NewString(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := publish(successor, "Next"); err != nil {
-		t.Fatalf("the predecessor's open transaction holds up a publish: %v", err)
-	}
-	names := func(held time.Duration) []string {
-		q, _ := events.ParseQuery("", "", "", "", "50", nil, "stored", "")
-		settled := time.Now().Add(-held)
-		page, err := successor.ListWithSettle(ctx, q, &settled)
+	step := time.Duration(0)
+	one, two := instance(t, pool, func() time.Time { return time.Now().Add(step) }, nil), instance(t, pool, nil, nil)
+	cursor := ""
+	for i := range 20 {
+		if i == 10 {
+			step = -time.Hour
+		}
+		e, err := publish(one, fmt.Sprint(i))
 		if err != nil {
 			t.Fatal(err)
 		}
-		var out []string
-		for _, e := range page.Events {
-			out = append(out, e.Name)
+		q, err := events.ParseQuery("", "", "", cursor, "50", nil, "stored", "")
+		if err != nil {
+			t.Fatal(err)
 		}
-		return out
-	}
-	if got := names(0); fmt.Sprint(got) != "[Next]" {
-		t.Errorf("without hold-back: %v", got) // and the reader's cursor is past Late
-	}
-	if got := names(5 * time.Second); len(got) != 0 {
-		t.Errorf("with the hold-back: %v before Late can be read", got)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := names(0); fmt.Sprint(got) != "[Late Next]" {
-		t.Errorf("after the commit: %v", got)
+		page, err := two.List(context.Background(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Events) != 1 || page.Events[0].ID != e.ID {
+			t.Fatalf("the read after publish %d got %+v", i, page.Events)
+		}
+		cursor = e.ID
 	}
 }
 

@@ -138,7 +138,7 @@ type repoPage struct {
 // first select (id, octet_length(payload)+octet_length(description)) LIMIT limit+1,
 // cut at limit and maxBytes (always keeping >= 1 row), then load only the
 // selected ids in one fixed-shape `id = any($1::text[])` sqlc query.
-func (r *Repository) listPage(ctx context.Context, query Query, maxBytes int64, settledBefore *time.Time) (repoPage, error) {
+func (r *Repository) listPage(ctx context.Context, query Query, maxBytes int64) (repoPage, error) {
 	var clauses []string
 	var args []any
 	addArg := func(v any) string {
@@ -179,9 +179,6 @@ func (r *Repository) listPage(ctx context.Context, query Query, maxBytes int64, 
 	atCol := "occurred_at"
 	if stored {
 		atCol = "created_at"
-	}
-	if stored && settledBefore != nil {
-		clauses = append(clauses, "created_at <= "+addArg(ts(*settledBefore)))
 	}
 	if query.Cursor != nil && query.Cursor.Resolved {
 		past := "<"

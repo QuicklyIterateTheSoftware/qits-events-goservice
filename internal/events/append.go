@@ -35,7 +35,7 @@ const (
 	LockHold = 2 * time.Second
 
 	// aheadOfClock is how far a position may be above the clock before Insert
-	// says so. Readers get such an event only once the clock is there.
+	// says so.
 	aheadOfClock = time.Second
 )
 

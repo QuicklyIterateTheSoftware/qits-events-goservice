@@ -25,7 +25,9 @@ rules:
     crit: 2
 
   # A durable listener that does not get on with its events (qits-5571, internal/readerlag). A ticket at 10
-  # minutes; a healthy one is behind by 10 seconds at most. The metric leaves out a listener that was removed.
+  # minutes. A healthy one is behind by 10 seconds and the time of its handlers at most: it polls every 5 s, and
+  # the poll after that tells that an event is handled. A listener that was removed or renamed counts for about
+  # 5 minutes more, so a deployment can pass WARN but not CRIT.
   - id: reader-lag
     description: >-
       A service is over 10 minutes behind with its events. Which: `qits observe metrics --source

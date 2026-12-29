@@ -25,7 +25,6 @@ var (
 // Options configures Service.
 type Options struct {
 	Pool          *db.Pool
-	StoredSettle  time.Duration
 	CutoverBefore time.Time
 	Now           func() time.Time
 	Log           *slog.Logger
@@ -34,7 +33,6 @@ type Options struct {
 // Service owns every read and write operation of the event log.
 type Service struct {
 	repo          *Repository
-	storedSettle  time.Duration
 	cutoverBefore time.Time
 	now           func() time.Time
 	log           *slog.Logger
@@ -55,7 +53,6 @@ func NewService(o Options) *Service {
 	}
 	return &Service{
 		repo:          NewRepository(o.Pool, now, log),
-		storedSettle:  o.StoredSettle,
 		cutoverBefore: o.CutoverBefore.UTC(),
 		now:           now,
 		log:           log,
@@ -326,20 +323,9 @@ func (s *Service) ListChildrenOf(ctx context.Context, parentID string) ([]Event,
 	return s.repo.ListChildrenOf(ctx, parentID)
 }
 
-// List returns one budgeted page of the log. In stored order it holds back what
-// was stored within StoredSettle, for rows that commit late. Since a position is
-// given under a lock (append.go) that is only needed while a process from before
-// that still inserts.
+// List returns one budgeted page of the log. Stored order gives out every event
+// at once: none can become visible below it later (append.go).
 func (s *Service) List(ctx context.Context, query Query) (Page, error) {
-	if s.storedSettle <= 0 {
-		return s.ListWithSettle(ctx, query, nil)
-	}
-	settled := AtStoredPrecision(s.now().Add(-s.storedSettle))
-	return s.ListWithSettle(ctx, query, &settled)
-}
-
-// ListWithSettle is List with an explicit stored-order settle line (for tests).
-func (s *Service) ListWithSettle(ctx context.Context, query Query, settledBefore *time.Time) (Page, error) {
 	stored := query.Order == OrderStored
 	if stored && query.Cursor != nil && !query.Cursor.Resolved {
 		ev, found, err := s.repo.FindByID(ctx, query.Cursor.ID)
@@ -374,11 +360,7 @@ func (s *Service) ListWithSettle(ctx context.Context, query Query, settledBefore
 	if err != nil {
 		return Page{}, err
 	}
-	var settleArg *time.Time
-	if stored {
-		settleArg = settledBefore
-	}
-	localPage, err := s.repo.listPage(ctx, widened, MaxPageBytes, settleArg)
+	localPage, err := s.repo.listPage(ctx, widened, MaxPageBytes)
 	if err != nil {
 		return Page{}, err
 	}

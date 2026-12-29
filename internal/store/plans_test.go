@@ -52,8 +52,8 @@ from generate_series(1, 40000) i,
 		{"purge kept for good", store.PurgeBatchOfName, "idx_event_name_created_at", batch("Kept"), true},
 		{"purge most of the log", store.PurgeBatchOfName, "idx_event_name_created_at", batch("Most"), true},
 		{"published per minute", store.PublishedPerMinute, "idx_event_created_at", []any{now, now.Add(-10 * time.Minute)}, false},
-		{"owed", store.OldestOwed, "idx_event_name_created_at", []any{[]int32{0, 0, 1}, []string{"Most", "Name1", "Gone"}, []time.Time{now.Add(-30 * day), now.Add(-30 * day), {}}, now}, true},
-		{"owed of all names", store.OldestOwed, "idx_event_created_at", []any{[]int32{0}, []string{"*"}, []time.Time{now.Add(-30 * day)}, now}, true},
+		{"owed", store.OldestOwed, "idx_event_name_created_at", []any{[]int32{0, 0, 1}, []string{"Most", "Name1", "Gone"}, []time.Time{now.Add(-30 * day), now.Add(-30 * day), {}}}, true},
+		{"owed of all names", store.OldestOwed, "idx_event_created_at", []any{[]int32{0}, []string{"*"}, []time.Time{now.Add(-30 * day)}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			check := func(how string, lines []string) {

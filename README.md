@@ -82,12 +82,12 @@ visible below that position is skipped for good, so an event gets its position i
   waits 3 s for its turn and then answers 500; the publisher's outbox sends it again. So one stuck publish
   delays the others by 2 s and fails none of them. Of one instance only one publish waits at the database, so
   reads keep their connections.
-- Readers do not get events younger than `QITS_EVENTS_STORED_SETTLE` (5 s). **It is still needed** next to an
-  instance from before the lock, at a deployment or after a rollback: that one inserts without the lock and
-  takes the time before it commits, so its events may land below a position that was read. The 5 s make that
-  unlikely, as before; they do not rule it out. Set it to 0 only when no such instance runs any more.
-- After a clock stepped back the positions go on in steps of 1 µs, and readers get those events once the clock
-  has caught up. The log says so: `the event log is ahead of this clock`.
+- So readers get an event as soon as it is committed. Until `qits-5571` they waited 5 s for rows that commit
+  late, and there is no setting for that any more. **An instance from before 2026.1229.92033 must never write to
+  this log again:** it inserts without the lock, and readers would skip its late commits. `rollback_floor` in
+  `.config/qits/deployments.yml` guards that.
+- After a clock stepped back the positions go on in steps of 1 µs until the clock has caught up. Readers notice
+  nothing; the log says so: `the event log is ahead of this clock`.
 
 The price, one publish through two instances on the test database, whose disk is not waited for (`go test
 ./internal/events -run '^$' -bench Publish -benchtime 4000x`, 2026-12-29, 3 runs):
@@ -109,6 +109,12 @@ for each `caller` and `consumer` (the listener's name in the header `X-Qits-Cons
 qits-eventstream-golib sends; without it, the names it reads). `qits.events.reader.lag.max` is the highest, and
 the rule `reader-lag` judges it: WARN above 1 minute, CRIT above 10, which opens a ticket.
 
+- A healthy reader is behind by up to 10 s, plus the time its service's handlers take: it polls every 5 s, and
+  only its next poll tells that an event is handled. With the 5 s of hold-back it was 15 s; the highest of 59
+  readers was 14.3 s (2026-12-29, 09:28 to 09:51 UTC).
+- A listener that gets another name, as each did when its service got the library with the header, stays under
+  the old one until it is forgotten. That lag grows to about 5 minutes (281 s at most that day) and passes WARN,
+  not CRIT.
 - It is computed once a minute from what each `qits:system` caller asked for last, and is kept in memory only: a
   new instance knows a reader from its first read on and counts only the time since then for the rule.
 - At most 200 series; the readers above that share `_other`.

@@ -237,7 +237,7 @@ from (
     cross join lateral (
         select e.created_at from event e
         where e.name >= r.name and e.name <= r.name
-          and e.created_at > r.position and e.created_at <= $4::timestamptz
+          and e.created_at > r.position
         order by e.name, e.created_at
         limit 1
     ) first
@@ -248,7 +248,7 @@ from (
                  unnest($3::timestamptz[]) as position) r
     cross join lateral (
         select e.created_at from event e
-        where e.created_at > r.position and e.created_at <= $4::timestamptz
+        where e.created_at > r.position
         order by e.created_at
         limit 1
     ) first
@@ -261,7 +261,6 @@ type OldestOwedParams struct {
 	Readers   []int32
 	Names     []string
 	Positions []pgtype.Timestamptz
-	Settled   pgtype.Timestamptz
 }
 
 type OldestOwedRow struct {
@@ -273,12 +272,7 @@ type OldestOwedRow struct {
 // for a reader that owes nothing. A reader has one element per name it reads,
 // '*' for every name. Run it in Ordered, with the name as in NewestKeepOfName.
 func (q *Queries) OldestOwed(ctx context.Context, arg OldestOwedParams) ([]OldestOwedRow, error) {
-	rows, err := q.db.Query(ctx, oldestOwed,
-		arg.Readers,
-		arg.Names,
-		arg.Positions,
-		arg.Settled,
-	)
+	rows, err := q.db.Query(ctx, oldestOwed, arg.Readers, arg.Names, arg.Positions)
 	if err != nil {
 		return nil, err
 	}
