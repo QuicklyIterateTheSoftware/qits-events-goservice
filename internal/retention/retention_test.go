@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"qits.wohlben.eu/qits-events-goservice/internal/events"
 	"qits.wohlben.eu/qits-events-goservice/internal/retention"
 	"qits.wohlben.eu/qits-events-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-integrations-golib/db"
@@ -336,5 +337,41 @@ func TestStoredOrderReadResumesAfterAPurgedCursor(t *testing.T) {
 		if resp.StatusCode != status || status == http.StatusBadRequest && !strings.Contains(body, "cursor names no event") {
 			t.Errorf("unknown cursor of %d hours: %d %s, want %d", hours, resp.StatusCode, body, status)
 		}
+	}
+}
+
+func TestPurgerCleansUpOldDeletedEventTombstones(t *testing.T) {
+	pool := testkit.Database(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	oldDel := now.Add(-(events.MinKeepDays + 2) * 24 * time.Hour)
+	recentDel := now.Add(-(events.MinKeepDays) * 24 * time.Hour)
+	if _, err := pool.Exec(ctx, `insert into deleted_event (id, created_at, deleted_at) values ($1, $2, $3), ($4, $5, $6)`,
+		"old-tombstone", oldDel, oldDel,
+		"recent-tombstone", recentDel, recentDel,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := purger(pool, now, 106, retention.Options{Batch: 10}).Run(ctx); err != nil {
+		t.Fatalf("Run(): %v", err)
+	}
+
+	var ids []string
+	rows, err := pool.Query(ctx, "select id from deleted_event order by id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) != 1 || ids[0] != "recent-tombstone" {
+		t.Fatalf("remaining deleted_event tombstones = %v, want [recent-tombstone]", ids)
 	}
 }

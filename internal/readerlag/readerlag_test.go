@@ -370,3 +370,49 @@ func TestTheRuleOpensATicketAtTenMinutes(t *testing.T) {
 	}
 	t.Error("no rule reader-lag")
 }
+
+// Even when event positions are ahead of the local clock (e.g. after a backward clock step),
+// both a stuck polling listener and a silently hung listener report growing lag, and return to 0
+// once unstuck.
+func TestStuckAndHungReadersGrowLagWhenEventPositionsAreAheadOfClock(t *testing.T) {
+	t.Run("stuck polling listener", func(t *testing.T) {
+		b := newBus(t)
+		stuck := &listener{b: b, caller: "a", consumer: "a.stuck", names: "N", stuck: true}
+		b.run(time.Minute, stuck)
+
+		// Publish an event whose created_at is 1h ahead of b.now.
+		b.now = b.now.Add(time.Hour)
+		b.publish("N")
+		b.now = b.now.Add(-time.Hour)
+
+		b.run(20*time.Minute, stuck)
+		// First poll observing the owed event was at +5s, so 19m55s (1195s) elapsed since then.
+		b.want("after 20 minutes polling", 1195, map[string]float64{"a a.stuck": 1195})
+
+		stuck.stuck = false
+		b.run(5*time.Second, stuck)
+		b.run(5*time.Second, stuck)
+		b.want("unstuck", 0, map[string]float64{"a a.stuck": 0})
+	})
+
+	t.Run("silently hung listener", func(t *testing.T) {
+		b := newBus(t)
+		hangs := &listener{b: b, caller: "a", consumer: "a.hangs", names: "N"}
+		b.run(time.Minute, hangs)
+
+		// Publish an event whose created_at is 1h ahead of b.now.
+		b.now = b.now.Add(time.Hour)
+		b.publish("N")
+		b.now = b.now.Add(-time.Hour)
+
+		// First scrape observes the reader owing the ahead-of-clock event.
+		b.want("first scrape", 0, map[string]float64{"a a.hangs": 0})
+
+		b.now = b.now.Add(20 * time.Minute)
+		b.want("after 20 minutes hung", 1200, map[string]float64{"a a.hangs": 1200})
+
+		hangs.sweep()
+		hangs.sweep()
+		b.want("unstuck", 0, map[string]float64{"a a.hangs": 0})
+	})
+}

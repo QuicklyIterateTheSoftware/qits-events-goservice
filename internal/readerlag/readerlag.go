@@ -83,6 +83,10 @@ type reader struct {
 	// position is that of the last event it has handled.
 	position    time.Time
 	first, last time.Time
+	// owedAt is the created_at of the oldest event this reader was first observed
+	// owing at owedSince, so lag still grows if created_at is ahead of the local clock.
+	owedAt    time.Time
+	owedSince time.Time
 	// sweeps counts, by consumer, how often a sibling reached the end of the log
 	// since last.
 	sweeps map[string]int
@@ -159,11 +163,22 @@ func (t *Tracker) Read(caller, consumer string, q events.Query, page events.Page
 		r = &reader{first: now}
 		t.readers[k] = r
 	}
+	if now.Before(r.first) {
+		r.first = now
+	}
 	r.last, r.sweeps = now, nil
 	if err != nil {
 		return // it still asks, from where it was
 	}
 	r.names, r.position = names, page.After
+	if len(page.Events) > 0 {
+		first := page.Events[0].CreatedAt
+		if !r.owedAt.Equal(first) || r.owedSince.IsZero() || now.Before(r.owedSince) {
+			r.owedAt, r.owedSince = first, now
+		}
+	} else {
+		r.owedAt, r.owedSince = time.Time{}, time.Time{}
+	}
 	if page.NextCursor != nil {
 		return
 	}
@@ -224,6 +239,9 @@ func (t *Tracker) lags(ctx context.Context) (lags map[key]float64, top float64, 
 			delete(t.readers, k)
 			continue
 		}
+		if now.Before(r.first) {
+			r.first = now
+		}
 		for _, name := range r.names {
 			owed.Readers = append(owed.Readers, int32(len(keys)))
 			owed.Names = append(owed.Names, name)
@@ -248,11 +266,32 @@ func (t *Tracker) lags(ctx context.Context) (lags map[key]float64, top float64, 
 	}); err != nil {
 		return nil, 0, err
 	}
+	byReader := make(map[int32]time.Time, len(rows))
 	for _, row := range rows {
-		lag := max(now.Sub(row.CreatedAt.Time), 0)
-		lags[keys[row.Reader]] = lag.Seconds()
-		top = math.Max(top, min(lag, known[row.Reader]).Seconds())
+		byReader[row.Reader] = row.CreatedAt.Time
 	}
+	t.mu.Lock()
+	for i, k := range keys {
+		r := t.readers[k]
+		at, hasOwed := byReader[int32(i)]
+		if !hasOwed {
+			if r != nil && !r.last.After(now) {
+				r.owedAt, r.owedSince = time.Time{}, time.Time{}
+			}
+			continue
+		}
+		since := now
+		if r != nil {
+			if !r.owedAt.Equal(at) || r.owedSince.IsZero() || now.Before(r.owedSince) {
+				r.owedAt, r.owedSince = at, now
+			}
+			since = r.owedSince
+		}
+		lag := max(now.Sub(at), now.Sub(since), 0)
+		lags[k] = lag.Seconds()
+		top = math.Max(top, min(lag, known[i]).Seconds())
+	}
+	t.mu.Unlock()
 	return lags, top, nil
 }
 

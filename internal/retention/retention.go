@@ -205,6 +205,9 @@ func (p *Purger) run(ctx context.Context) (res Result, err error) {
 			return res, fmt.Errorf("purge %s: %w", name, err)
 		}
 	}
+	if _, err := store.New(conn).PurgeDeletedEvents(ctx, timestamp(p.o.Now().Add(-(events.MinKeepDays+1)*24*time.Hour))); err != nil {
+		return res, fmt.Errorf("purge deleted event tombstones: %w", err)
+	}
 
 	if res.Deleted > 0 {
 		// Space: plain VACUUM makes the dead tuples reusable; it cannot run in a

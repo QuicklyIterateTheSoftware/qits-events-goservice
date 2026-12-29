@@ -24,7 +24,22 @@ returning id, name, occurred_at, payload, description, parent_id, environment,
           keep_days, keep_declared;
 
 -- name: DeleteEvent :execrows
-delete from event where id = $1;
+with gone as (
+    delete from event where event.id = sqlc.arg(id)
+    returning event.id, event.created_at
+)
+insert into deleted_event (id, created_at, deleted_at)
+select gone.id, gone.created_at, sqlc.arg(now)::timestamptz
+from gone
+on conflict (id) do update
+set created_at = excluded.created_at,
+    deleted_at = excluded.deleted_at;
+
+-- name: GetDeletedEventPosition :one
+select created_at from deleted_event where id = $1;
+
+-- name: PurgeDeletedEvents :execrows
+delete from deleted_event where deleted_at < sqlc.arg(before)::timestamptz;
 
 -- name: ListChildrenOf :many
 select id, name, occurred_at, payload, description, parent_id, environment,

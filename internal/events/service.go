@@ -334,6 +334,10 @@ func (s *Service) List(ctx context.Context, query Query) (Page, error) {
 		}
 		if found {
 			query.Cursor = &Cursor{At: ev.CreatedAt, ID: ev.ID, Resolved: true}
+		} else if at, ok, err := s.repo.FindDeletedPosition(ctx, query.Cursor.ID); err != nil {
+			return Page{}, err
+		} else if ok {
+			query.Cursor = &Cursor{At: at, ID: query.Cursor.ID, Resolved: true}
 		} else if isPreCutoverID(query.Cursor.ID, s.cutoverBefore) {
 			// Durable consumers for rare events (e.g. RepositoryRenamed,
 			// CertificateIssued) may still hold pre-cutover Java watermarks.

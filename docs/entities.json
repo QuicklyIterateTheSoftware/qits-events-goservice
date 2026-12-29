@@ -3,6 +3,16 @@
   "application": "qits-events",
   "entities": [
     {
+      "entity": "qits.wohlben.eu/qits-events-goservice/internal/store.DeletedEvent",
+      "table": "deleted_event",
+      "marking": "technical",
+      "reason": "Tombstones recording the log position of manually deleted events so durable stored-order readers resume cleanly without 400 errors; cleaned up by retention past MinKeepDays (qits-5875).",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-events-goservice/internal/store.Event",
       "table": "event",
       "marking": "domain",

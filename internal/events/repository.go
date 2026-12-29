@@ -72,11 +72,27 @@ func (r *Repository) FindByID(ctx context.Context, id string) (Event, bool, erro
 
 // Delete removes the event with id and returns whether a row existed.
 func (r *Repository) Delete(ctx context.Context, id string) (bool, error) {
-	n, err := r.queries().DeleteEvent(ctx, id)
+	n, err := r.queries().DeleteEvent(ctx, store.DeleteEventParams{
+		ID:  id,
+		Now: ts(r.now()),
+	})
 	if err != nil {
 		return false, err
 	}
 	return n > 0, nil
+}
+
+// FindDeletedPosition returns the stored position of a manually deleted event,
+// or (zero, false, nil) if none is recorded.
+func (r *Repository) FindDeletedPosition(ctx context.Context, id string) (time.Time, bool, error) {
+	at, err := r.queries().GetDeletedEventPosition(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return AtStoredPrecision(at.Time), true, nil
 }
 
 // ListChildrenOf returns up to MaxLimit children of parentID, newest first.

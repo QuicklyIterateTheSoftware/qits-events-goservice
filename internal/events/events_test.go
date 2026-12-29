@@ -767,3 +767,82 @@ func TestKeepIsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestManualDeletePreservesStoredCursorPosition(t *testing.T) {
+	pool := testkit.Database(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	svc := events.NewService(events.Options{Pool: pool, Now: func() time.Time { return now }})
+
+	publish := func(name string) events.Event {
+		t.Helper()
+		res, err := svc.Publish(ctx, events.PublishInput{
+			ID:         uuid.Must(uuid.NewV7()).String(),
+			Name:       name,
+			OccurredAt: &now,
+			Publisher:  "pub",
+			Keep:       "30d",
+		})
+		if err != nil {
+			t.Fatalf("publish %s: %v", name, err)
+		}
+		return res.Event
+	}
+
+	_ = publish("E1")
+	e2 := publish("E2")
+	e3 := publish("E3")
+
+	if err := svc.Delete(ctx, e2.ID); err != nil {
+		t.Fatalf("Delete(e2): %v", err)
+	}
+
+	// Get(e2) and second Delete(e2) return 404 NotFound.
+	if _, err := svc.Get(ctx, e2.ID); err == nil {
+		t.Fatal("Get(e2) succeeded after delete, want 404")
+	} else {
+		var dom *events.Error
+		if !errors.As(err, &dom) || dom.Status != http.StatusNotFound {
+			t.Fatalf("Get(e2) err = %v, want 404", err)
+		}
+	}
+	if err := svc.Delete(ctx, e2.ID); err == nil {
+		t.Fatal("second Delete(e2) succeeded, want 404")
+	} else {
+		var dom *events.Error
+		if !errors.As(err, &dom) || dom.Status != http.StatusNotFound {
+			t.Fatalf("second Delete(e2) err = %v, want 404", err)
+		}
+	}
+
+	// Stored-order list with cursor=e2.ID resumes cleanly at e2.CreatedAt and returns [e3].
+	q, err := events.ParseQuery("", "", "", e2.ID, "10", nil, "stored", "")
+	if err != nil {
+		t.Fatalf("ParseQuery: %v", err)
+	}
+	page, err := svc.List(ctx, q)
+	if err != nil {
+		t.Fatalf("List(cursor=e2.ID): %v", err)
+	}
+	if len(page.Events) != 1 || page.Events[0].ID != e3.ID {
+		t.Fatalf("List(cursor=e2.ID) events = %+v, want [%s]", page.Events, e3.ID)
+	}
+	if !page.After.Equal(e2.CreatedAt) {
+		t.Fatalf("page.After = %v, want %v", page.After, e2.CreatedAt)
+	}
+
+	// Unknown recent UUIDv7 cursor still returns 400 Bad Request.
+	unknownID := uuid.Must(uuid.NewV7()).String()
+	uq, err := events.ParseQuery("", "", "", unknownID, "10", nil, "stored", "")
+	if err != nil {
+		t.Fatalf("ParseQuery(unknown): %v", err)
+	}
+	if _, err := svc.List(ctx, uq); err == nil {
+		t.Fatal("List(unknown recent cursor) succeeded, want 400")
+	} else {
+		var dom *events.Error
+		if !errors.As(err, &dom) || dom.Status != http.StatusBadRequest {
+			t.Fatalf("List(unknown recent cursor) err = %v, want 400", err)
+		}
+	}
+}

@@ -12,11 +12,25 @@ import (
 )
 
 const deleteEvent = `-- name: DeleteEvent :execrows
-delete from event where id = $1
+with gone as (
+    delete from event where event.id = $2
+    returning event.id, event.created_at
+)
+insert into deleted_event (id, created_at, deleted_at)
+select gone.id, gone.created_at, $1::timestamptz
+from gone
+on conflict (id) do update
+set created_at = excluded.created_at,
+    deleted_at = excluded.deleted_at
 `
 
-func (q *Queries) DeleteEvent(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteEvent, id)
+type DeleteEventParams struct {
+	Now pgtype.Timestamptz
+	ID  string
+}
+
+func (q *Queries) DeleteEvent(ctx context.Context, arg DeleteEventParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteEvent, arg.Now, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -45,6 +59,17 @@ func (q *Queries) DistinctNames(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const getDeletedEventPosition = `-- name: GetDeletedEventPosition :one
+select created_at from deleted_event where id = $1
+`
+
+func (q *Queries) GetDeletedEventPosition(ctx context.Context, id string) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getDeletedEventPosition, id)
+	var created_at pgtype.Timestamptz
+	err := row.Scan(&created_at)
+	return created_at, err
 }
 
 const getEvent = `-- name: GetEvent :one
@@ -390,6 +415,18 @@ func (q *Queries) PurgeBatchOfName(ctx context.Context, arg PurgeBatchOfNamePara
 	var i PurgeBatchOfNameRow
 	err := row.Scan(&i.Deleted, &i.LastTime)
 	return i, err
+}
+
+const purgeDeletedEvents = `-- name: PurgeDeletedEvents :execrows
+delete from deleted_event where deleted_at < $1::timestamptz
+`
+
+func (q *Queries) PurgeDeletedEvents(ctx context.Context, before pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeDeletedEvents, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const purgeNames = `-- name: PurgeNames :many
