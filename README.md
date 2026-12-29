@@ -69,6 +69,54 @@ a restart forgets nothing, and two processes beside each other during a deployme
 `publisher` is what the caller calls itself; a process exports at most 100 names and adds up the others as
 `_other`.
 
+## The order of the log
+
+Readers with `order=stored` go on from the position they last saw, `(created_at, id)`. An event that becomes
+visible below that position is skipped for good, so an event gets its position in the order of the commits
+(`internal/events/append.go`):
+
+- The insert takes a Postgres advisory lock and holds it until the commit. `created_at` is the clock's time,
+  but always at least 1 µs above the last one. So the order holds between two instances, too, and when a clock
+  steps back.
+- The lock is taken last, for the insert alone. Postgres ends a transaction that has held it for 2 s. A publish
+  waits 3 s for its turn and then answers 500; the publisher's outbox sends it again. So one stuck publish
+  delays the others by 2 s and fails none of them. Of one instance only one publish waits at the database, so
+  reads keep their connections.
+- Readers do not get events younger than `QITS_EVENTS_STORED_SETTLE` (5 s). **It is still needed** next to an
+  instance from before the lock, at a deployment or after a rollback: that one inserts without the lock and
+  takes the time before it commits, so its events may land below a position that was read. The 5 s make that
+  unlikely, as before; they do not rule it out. Set it to 0 only when no such instance runs any more.
+- After a clock stepped back the positions go on in steps of 1 µs, and readers get those events once the clock
+  has caught up. The log says so: `the event log is ahead of this clock`.
+
+The price, one publish through two instances on the test database, whose disk is not waited for (`go test
+./internal/events -run '^$' -bench Publish -benchtime 4000x`, 2026-12-29, 3 runs):
+
+| writers | before: p50 / p99, events/s | with the lock: p50 / p99, events/s |
+|---|---|---|
+| 1 | 0.2 / 0.3-0.7 ms, 4,000-4,700 | 0.3 / 0.5 ms, 3,400 |
+| 2 | 0.2 / 0.4 ms, 9,000 | 0.3 / 0.5 ms, 5,700 |
+| 8 | 0.3 / 0.7 ms, 22,700 | 1.3 / 1.9 ms, 5,700 |
+| 32 | 1.0 / 3.2-6.3 ms, 24,200-27,200 | 5.4 / 8.6 ms, 5,700 |
+
+Publishes now run one after the other, so on a real disk the limit is one commit at a time: some hundred
+events per second, by an estimate from the 2.5 ms a publish takes live. The rule is less than 1/s per service.
+
+## How far readers are behind
+
+`qits.events.reader.lag` is how long the oldest event that a reader still has to read has been there, in seconds,
+for each `caller` and `consumer` (the listener's name in the header `X-Qits-Consumer`, which
+qits-eventstream-golib sends; without it, the names it reads). `qits.events.reader.lag.max` is the highest, and
+the rule `reader-lag` judges it: WARN above 1 minute, CRIT above 10, which opens a ticket.
+
+- It is computed once a minute from what each `qits:system` caller asked for last, and is kept in memory only: a
+  new instance knows a reader from its first read on and counts only the time since then for the rule.
+- At most 200 series; the readers above that share `_other`.
+- A removed listener is forgotten once the other listeners of its service have read to the end 60 times without
+  it (about 5 minutes), a removed service after 1 hour. So a retired service can open one ticket, which ends
+  within the hour.
+- Two listeners of one service with the same names and no header count as one.
+
 ## Retention
 
 The log does not grow forever (`qits-5384`). The publisher of an event says how long it is kept

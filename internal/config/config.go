@@ -21,6 +21,8 @@ var Required = []string{
 
 // Defaults matching qits-events-service.
 const (
+	// DefaultStoredSettle is needed as long as an instance from before the lock of
+	// the log (events.LockKey) may run (qits-5571; README, "The order of the log").
 	DefaultStoredSettle         = 5 * time.Second
 	DefaultMaxPendingBytes      = int64(1 << 20)  // 1 MiB per reader
 	DefaultMaxTotalPendingBytes = int64(32 << 20) // 32 MiB global budget
