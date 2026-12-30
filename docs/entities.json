@@ -1,5 +1,5 @@
 {
-  "formatVersion": 2,
+  "formatVersion": 3,
   "application": "qits-events",
   "entities": [
     {
@@ -9,6 +9,8 @@
       "reason": "Tombstones recording the log position of manually deleted events so durable stored-order readers resume cleanly without 400 errors; cleaned up by retention past MinKeepDays (qits-5875).",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -19,6 +21,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": [
         {
