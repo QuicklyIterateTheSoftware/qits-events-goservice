@@ -21,7 +21,7 @@ update_order: start-first
 
 # Go services run steadily at ~20-40 MiB total container memory; 256m leaves ample headroom for
 # stream fan-out buffers (32 MiB global budget) and concurrent catch-up pages.
-memory: 256m
+memory: 128m
 
 # Own fresh database (no reuse of Java qits_events schema, per ruling 2026-12-04) and own idp client.
 resources: postgresql:db, idp:client
