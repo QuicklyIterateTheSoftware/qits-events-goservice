@@ -165,8 +165,28 @@ func TestAllRoutesAndErrorResponses(t *testing.T) {
 
 	// GET /events/api/events?limit=1 -> nextCursor populated!
 	res, body = env.Request(t, "GET", "/events/api/events?limit=1", adminTok, "")
-	if res.StatusCode != 200 || !strings.Contains(body, `"nextCursor":"2026-`) {
-		t.Fatalf("GET limit=1 expected nextCursor: %d %s", res.StatusCode, body)
+	if res.StatusCode != 200 {
+		t.Fatalf("GET limit=1: got %d %s", res.StatusCode, body)
+	}
+	var page struct {
+		Events []struct {
+			ID         string `json:"id"`
+			OccurredAt string `json:"occurredAt"`
+		} `json:"events"`
+		NextCursor string `json:"nextCursor"`
+	}
+	if err := json.Unmarshal([]byte(body), &page); err != nil {
+		t.Fatalf("GET limit=1 unmarshal: %v (%s)", err, body)
+	}
+	if len(page.Events) != 1 || page.Events[0].ID == "" {
+		t.Fatalf("GET limit=1 expected 1 event with id: %s", body)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, page.Events[0].OccurredAt); err != nil {
+		t.Fatalf("GET limit=1 invalid occurredAt %q: %v", page.Events[0].OccurredAt, err)
+	}
+	wantCursor := page.Events[0].OccurredAt + "," + page.Events[0].ID
+	if page.NextCursor != wantCursor {
+		t.Fatalf("GET limit=1 nextCursor = %q, want %q", page.NextCursor, wantCursor)
 	}
 
 	// GET /events/api/events with bad query -> 400.
